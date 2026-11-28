@@ -154,7 +154,12 @@ static void co5300_wake() {
     panel_dispon_due = true;              // push_frame() sends DISPON after the whole first frame
 }
 
+// Where the main loop last was (RTC memory: kept through a watchdog or panic reset, not a power cut), for the
+// reset log: 1 frame, 2 panel on/off, 3 nap, 10+n loop section n.
+RTC_NOINIT_ATTR static uint32_t crumb;
+
 static void panel_power(bool on) {
+    crumb = 2;
     if (on == panel_on) return;
     if (on) {
         touch_doze(false);                // (a reset of it is waited for in the loop, not here)
@@ -241,6 +246,7 @@ static void push_frame_psram(bool full) {
 static const int BAND_ROWS = PANEL_BAND_PX / up::SCREEN_W & ~1;   // 22: even, so windows stay on even rows
 
 static void push_frame() {
+    crumb = 1;
     static uint8_t sends;
     diag_frames++;
     ota_frame_pushed(millis());            // a new firmware on trial is kept once it has drawn for a while
@@ -469,13 +475,14 @@ static uint64_t nap_awake_us;                 // from one nap's wake to the next
 static int64_t nap_woke_at;
 static uint64_t sect_us[8];                   // ... and where it goes, loop section by section (dark only)
 static int64_t sect_t;
-#define SECT(i) do { int64_t t_ = esp_timer_get_time(); if (!panel_on && nap_woke_at) sect_us[i] += t_ - sect_t; sect_t = t_; } while (0)   // (only loops right after a nap)
+#define SECT(i) do { crumb = 10 + (i); int64_t t_ = esp_timer_get_time(); if (!panel_on && nap_woke_at) sect_us[i] += t_ - sect_t; sect_t = t_; } while (0)   // (only loops right after a nap)
 static uint32_t nap_since;                    // millis() when the counters were last cleared
 
 static uint32_t lit_n;                       // lit naps: the gaps between frames (on the battery)
 static uint64_t lit_slept_us;
 
 static void nap(uint32_t us = SLEEP_POLL_US, bool lit = false) {
+    crumb = 3;
     gpio_wakeup_enable((gpio_num_t)KEY_BOOT, GPIO_INTR_LOW_LEVEL);
     gpio_wakeup_enable((gpio_num_t)TP_INT, GPIO_INTR_LOW_LEVEL);
     esp_sleep_enable_gpio_wakeup();
@@ -592,6 +599,15 @@ void setup() {
 
     store_begin();                            // the card or LittleFS: private packs, the listener's address
     prefs.begin("unicorn", false);
+    {   // the reset log: why the board started, when, and where the loop was (bench "rstlog"); the last 16
+        struct { uint32_t utc; uint8_t reason, crumb, pad[2]; } r[16];
+        size_t n = prefs.getBytes("rstlog", r, sizeof r) / sizeof r[0];
+        if (n == 16) { memmove(r, r + 1, sizeof r[0] * 15); n = 15; }
+        int why = (int)esp_reset_reason();
+        r[n] = {rtc_now(), (uint8_t)why, (uint8_t)(why == ESP_RST_POWERON ? 0 : crumb), {0, 0}};
+        prefs.putBytes("rstlog", r, sizeof r[0] * (n + 1));
+        crumb = 0;
+    }
     game.init(esp_random());
     clock_begin(prefs);
     wifi_setup_begin(game);                   // saved networks, shown in the settings
@@ -654,7 +670,7 @@ static void diag_poll() {
             if (imu_ok) imu.getAccelerometer(x, y, z);
             Serial.printf("INFO fw=%d up=%lus heap=%u psram=%u scene=%d stage=%d screen=%d bright=%d vol=%d lang=%d "
                           "wall=%lu utc=%lu plugged=%d vbus=%d chg=%d batt=%d%% vbat=%dmV "
-                          "acc=%.2f,%.2f,%.2f store=%s routines=%d names=%d listening=%d rst=%d loopmax=%lums slow=%lu render=%luus push=%luus lat=%lu/%lums n=%lu ifree=%u ilarge=%u\n",
+                          "acc=%.2f,%.2f,%.2f store=%s routines=%d names=%d listening=%d rst=%d loopmax=%lums slow=%lu render=%luus push=%luus lat=%lu/%lums n=%lu ifree=%u ilarge=%u away=%lus until=%lu act=%d\n",
                           FW_VERSION, (unsigned long)(millis() / 1000), (unsigned)ESP.getFreeHeap(),
                           (unsigned)ESP.getFreePsram(), game.scene, game.stage(), game.screen_on,
                           game.screen_brightness(), game.volume(), game.s.lang, (unsigned long)game.wall_s,
@@ -665,7 +681,8 @@ static void diag_poll() {
                           (unsigned long)diag_loop_max, (unsigned long)diag_loop_slow,
                           (unsigned long)diag_render_max, (unsigned long)diag_push_max,
                           (unsigned long)(diag_lat_n ? diag_lat_sum / diag_lat_n : 0), (unsigned long)diag_lat_max, (unsigned long)diag_lat_n,
-                          (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+                          (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
+                          (unsigned long)(game.away_ms / 1000), (unsigned long)game.s.away_until, game.s.away_act);
             diag_loop_max = diag_loop_slow = diag_render_max = diag_push_max = diag_lat_max = diag_lat_n = diag_lat_sum = 0;
         } else if (!strcmp(cmd, "i2c")) {
             Serial.print("I2C");
@@ -775,6 +792,12 @@ static void diag_poll() {
             Serial.printf("OK rprof render=%luus psram_clear=%luus psram_read=%luus internal_clear_x14=%luus empty_pass=%luus bands22=%luus bands56=%luus scene=%d\n",
                           (unsigned long)t_render, (unsigned long)t_clear, (unsigned long)t_read, (unsigned long)t_band,
                           (unsigned long)t_empty, (unsigned long)t_b22, (unsigned long)t_b56, game.scene);
+        } else if (!strcmp(cmd, "rstlog")) {   // utc:reason/crumb (reason 1 power-on, 3 software, 4 panic, 5-7 watchdogs, 9 brownout, 11 USB)
+            struct { uint32_t utc; uint8_t reason, crumb, pad[2]; } r[16];
+            size_t n = prefs.getBytes("rstlog", r, sizeof r) / sizeof r[0];
+            Serial.printf("RSTLOG n=%u", (unsigned)n);
+            for (size_t i = 0; i < n; i++) Serial.printf(" %lu:%u/%u", (unsigned long)r[i].utc, r[i].reason, r[i].crumb);
+            Serial.println();
         } else if (!strcmp(cmd, "codec")) {
             audio_codec_check();
         } else if (!strcmp(cmd, "rails")) {
