@@ -57,7 +57,8 @@ enum Scene { SC_EGG, SC_HATCH, SC_HOME, SC_EAT, SC_PLAY, SC_WASH, SC_SLEEP, SC_I
              SC_ALBUM,                                               // memories and her garden
              SC_LOUNGE,                                              // plugged in: on the sun lounger
              SC_ASK,                                                 // a routine question: a picture, then listening
-             SC_MARBLE, SC_BALLOON };                                // two more tilt games in the toy box
+             SC_MARBLE, SC_BALLOON,                                  // two more tilt games in the toy box
+             SC_MATH };                                              // adding and taking away
 // The mirror's colour tiles: one per egg's unicorn, two either side of her (left column first, top to bottom).
 enum { LOOK_TILE = 60, LOOK_Y0 = 130, LOOK_DY = 100, LOOK_XL = 4, LOOK_XR = SCREEN_W - 4 - LOOK_TILE };
 inline int look_at(int x, int y) {         // the tile under a touch, or -1
@@ -66,8 +67,19 @@ inline int look_at(int x, int y) {         // the tile under a touch, or -1
     return col < 0 || row < 0 || row > 1 ? -1 : col * 2 + row;
 }
 inline bool tilt_game(int sc) { return sc == SC_CLOUD || sc == SC_MARBLE || sc == SC_BALLOON; }   // fed by set_tilt()
-enum Toy { TOY_STARS, TOY_MUSIC, TOY_DRESS, TOY_CLOUD, TOY_MARBLE, TOY_BALLOON, TOY_HOME, TOY_COUNT };   // the tilt games share a row
-enum Accessory { ACC_NONE, ACC_BOW, ACC_FLOWER, ACC_TIARA, ACC_COUNT };
+enum Toy { TOY_STARS, TOY_MUSIC, TOY_DRESS, TOY_CLOUD, TOY_MARBLE, TOY_BALLOON, TOY_MATH, TOY_HOME, TOY_COUNT };   // the tilt games share a row
+inline void toy_at(int i, int* cx, int* cy) {   // a toy's tile centre: three rows of three, then sums and the house
+    *cx = i == TOY_MATH ? 126 : i == TOY_HOME ? 242 : 68 + (i % 3) * 116;
+    *cy = 148 + (i / 3) * 116;
+}
+enum Accessory { ACC_NONE, ACC_BOW, ACC_FLOWER, ACC_TIARA,
+                 ACC_PARTY, ACC_STARCLIP, ACC_WREATH, ACC_WIZARD,   // earned with her routine's stars (ACC_STARS)
+                 ACC_COUNT };
+// stars (Save.stars) that unlock each accessory: the first three are hers from the start
+static const unsigned short ACC_STARS[ACC_COUNT] = {0, 0, 0, 0, 7, 14, 21, 30};
+// the mirror's accessory row: "none", three of the current page, then "next page"
+enum { DRESS_TILES = 5, DRESS_X0 = 16, DRESS_STEP = 68, DRESS_W = 64, DRESS_Y0 = 352, DRESS_Y1 = 430,
+       DRESS_PER_PAGE = 3, DRESS_PAGES = (ACC_COUNT - 1 + DRESS_PER_PAGE - 1) / DRESS_PER_PAGE, ACC_NEW_MS = 6000 };
 // What she dreams of. The first dream of a night comes from what she did that day.
 enum Dream { D_SNACK, D_BUBBLES, D_STARS, D_MUSIC, D_CLOUD, D_CROWN, D_HEARTS, D_BUTTERFLY,   // her day
              D_FLOWERS, D_RAINBOW, D_FRIEND, D_BALL, D_MOON, D_EGG, D_COUNT };            // anytime
@@ -118,6 +130,7 @@ enum Fest { FEST_TREE = 1, FEST_FIREWORKS = 2, FEST_ADVENT = 4, FEST_LUCIA = 8, 
             FEST_SE = 64, FEST_MIDSUMMER = 128, FEST_EASTER = 256, FEST_VALBORG = 512, FEST_BAYRAM = 1024 };
 enum Season { SEASON_NONE, SEASON_WINTER, SEASON_SPRING, SEASON_SUMMER, SEASON_AUTUMN };
 enum Weather { W_NONE, W_CLEAR, W_CLOUDS, W_RAIN, W_SNOW, W_COUNT };
+enum { WX_CARD_MS = 8000 };              // the morning's weather card, the first time she is seen before noon
 enum { WEATHER_MS = 12 * 3600000,       // a reading counts until the next one is due
        COLD_C = 5 };                       // at or below this outside: the woolly hat
 // the daily routine page: questions on/off, holiday mode, TV test mode, the week's stars
@@ -176,6 +189,7 @@ enum {
     FOAM_FROM_MS = 400, FOAM_TO_MS = 5400, CROWN_TO_MS = 6000,   // bath: three foam puffs to pop (5 s)
     VISIT_FIRST_MS = 8000, VISIT_EVERY_MS = 12000, VISIT_MS = 4000,   // butterfly neighbour
     MUSIC_MS = 20000, NOTES = 6, ECHO_WAIT_MS = 1500, ECHO_GAP_MS = 300,   // music garden
+    MATH_ROUND = 5, MATH_NEXT_MS = 1400, MATH_SHAKE_MS = 450, MATH_DONE_MS = 3000,   // sums: a round of five
     CLOUD_MS = 15000, FEATHERS = 6, FEATHER_EVERY_MS = 2000, FEATHER_FALL = 6,   // tilt-a-cloud
     CLOUD_Y = 310, CLOUD_SPEED = 24, CLOUD_CATCH = 48, TILT_STALE_MS = 500,   // speed: px a step at most
     // roll-the-ball: speeds in 1/16 px a step; the tilt is the push, an eighth of the speed rubs off every step
@@ -238,7 +252,7 @@ struct Save {
     u16 min_ones;             //     the minutes past bed10, wake10, wake_we10 (4 bits each, 0..9): a page's 19:35
     u16 r_ans_bath;           // v9: today's answer to Q_BATH (the bits of r_asked, r_done, q_off from Q_BATH on
     u16 bath_days[2];         //     moved up one); the local days of the last two bath questions, newest first
-    u16 spare9;
+    u16 stars;                //      (v10's spare): every star she ever got, routine or sums: they unlock accessories
     u32 r_asked, r_done;      // v10: questions asked today (bit per Question), finished (no re-ask; bit Q_COUNT:
     u32 q_off;                //      the morning hello), and switched off by the parent
     u16 r_ans_x[Q_COUNT - Q_HAPPY - 1];   // today's answers to the questions after Q_HAPPY
@@ -337,6 +351,13 @@ struct Game {
     // bath foam, butterfly, music garden, tilt-a-cloud, dress-up (all transient)
     u8 foam_mask, foam_sel, visitor, note_count, echo_i, landed, preview;
     u16 foam_at[3], flower_at[3];          // scene_ms of the last pop / note per target
+    // sums (SC_MATH): a + b or a - b, three answers (m_ok the right one), question m_n of MATH_ROUND
+    u8 m_a, m_b, m_op, m_ans[3], m_ok, m_n, m_right, m_tries, m_level, m_bad;
+    u8 dress_page, acc_new, acc_locked;    // the mirror's page; a newly unlocked accessory (shown at home); a locked tap
+    u32 acc_new_at, acc_locked_at;
+    u16 wx_day;                            // the local day the morning's weather card was shown
+    u32 wx_card_at;
+    u32 m_wrong_at, m_right_at, m_done_at;
     u8 notes[NOTES];
     u32 visit_due, visit_start, last_note_ms, echo_next, tilt_at, dress_at, land_cue_at, voice_at, voice_line_at[V_COUNT];
     i16 cloud_x, cloud_vx, tilt, tilt_f;   // cloud_vx: this step's move, so render() glides between steps
@@ -586,6 +607,18 @@ private:
     void bath_question();                        // after her bath, now and then: "did you have yours?"
     bool now_and_then(int day, int m, bool free);   // a suggestion or a "how are you" due now (at home)
 public:
+    void add_star();                       // one more star (a routine's yes, a good round of sums): may unlock one
+    void acc_news();                       // every step: the news of a new accessory at home
+    bool wx_card() const { return wx_card_at && clock_ms - wx_card_at < WX_CARD_MS; }   // the morning's weather on show
+    bool acc_open(int a) const { return a >= 0 && a < ACC_COUNT && s.stars >= ACC_STARS[a]; }
+    int dress_tile(int tile) const {       // what a tile of the mirror's row holds: an accessory, -1 empty, -2 next page
+        if (tile == 0) return ACC_NONE;
+        if (tile == DRESS_TILES - 1) return -2;
+        int a = 1 + dress_page * DRESS_PER_PAGE + tile - 1;
+        return a < ACC_COUNT ? a : -1;
+    }
+    void math_new();                       // the next sum, at m_level (0: to 5, 1: to 10, 2: to 20)
+    void math_answer(int i);
     void home_result(bool at_home) { home_req = 0; if (at_home) home_at = clock_ms ? clock_ms : 1; }   // platform
 private:
     void routine_input(int type, int x, int y);
@@ -613,6 +646,7 @@ int qr_encode(const char* text, u8* modules, int max_side);
 // Hit boxes shared by input handling and rendering.
 // menu: buttons centred at MENU_STEP / 2 + i * MENU_STEP; a touch anywhere from MENU_Y0 down takes the nearest
 enum { MENU_Y0 = 358, MENU_Y1 = 444, MENU_STEP = 92 };   // 84 x 86 buttons: small fingers
+enum { MATH_Y0 = 300, MATH_Y1 = 400 };   // the sums' three answer tiles (a third of the width each)
 enum { PET_X0 = 64, PET_Y0 = 100, PET_X1 = 304, PET_Y1 = 350 };   // shifted by Game::pet_x
 enum { HEADER_Y1 = 92 };                          // status bar + name: opens the info screen
 // Settings rows (all list pages): 48 px = 3.75 mm, at most SET_SLOTS on screen. A longer list shows in two

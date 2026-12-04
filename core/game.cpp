@@ -28,6 +28,7 @@ u32 Game::crandom() { return xorshift(crng); }      // cosmetic only: never chan
 void Game::init(u32 seed) {
     u8* raw = (u8*)this;
     for (u32 i = 0; i < sizeof(Game); i++) raw[i] = 0;
+    m_level = 1;                           // sums to 10 first (she knows them)
     rng = seed ? seed : 0x9E3779B9u;
     crng = (rng ^ 0xA5A5A5A5u) | 1;
     s.version = SAVE_VERSION;
@@ -453,7 +454,8 @@ void Game::check_bedtime() {
     if (scene == SC_HOME && !party) { greeting = 0; doze(!first); }   // up past bedtime: asleep on her feet
     else if (scene == SC_LOUNGE) doze(false);                          // on the lounger: just lies back
     else if (scene == SC_TOYS || scene == SC_GAME || scene == SC_MUSIC || scene == SC_CLOUD || scene == SC_DRESS ||
-             scene == SC_MARBLE || scene == SC_BALLOON || scene == SC_FEED || scene == SC_ALBUM || scene == SC_INFO)
+             scene == SC_MARBLE || scene == SC_BALLOON || scene == SC_FEED || scene == SC_ALBUM || scene == SC_INFO ||
+             scene == SC_MATH)
         doze(true);                        // still playing at sleep time: the game ends, she nods off where she stands
 }
 
@@ -1050,8 +1052,73 @@ void Game::start_stars() {                 // the star-popping game (needs a bit
     want_save = 1;
 }
 
+// A sum for a child who already knows her numbers: no answer below 0, the two wrong ones near the right one.
+void Game::math_new() {
+    int max = m_level == 0 ? 5 : m_level == 1 ? 10 : 20;
+    m_op = (u8)(random() % 2);
+    if (m_op == 0) { m_a = (u8)(random() % max); m_b = (u8)(1 + random() % (max - m_a)); }
+    else { m_a = (u8)(2 + random() % (max - 1)); m_b = (u8)(1 + random() % m_a); }
+    int ans = m_op ? m_a - m_b : m_a + m_b;
+    m_ok = (u8)(random() % 3);
+    static const signed char NEAR[6] = {1, -1, 2, -2, 3, -3};
+    int wrong[2], n = 0;                   // two near misses, never below 0, never the same twice
+    for (int k = (int)(random() % 6), j = 0; n < 2 && j < 6; j++) {
+        int v = ans + NEAR[(k + j) % 6];
+        if (v >= 0 && (n == 0 || v != wrong[0])) wrong[n++] = v;
+    }
+    for (int i = 0, w = 0; i < 3; i++) m_ans[i] = (u8)(i == m_ok ? ans : wrong[w++]);
+    m_tries = 0; m_bad = 0xFF;
+    m_right_at = m_wrong_at = 0;
+    sel = 1;
+    dirty = 1;
+}
+
+// The news of a newly earned accessory: on the home screen while someone looks, for ACC_NEW_MS.
+void Game::acc_news() {
+    Cal c = today();                       // the first time she is seen at home on a morning: today's weather
+    if (scene == SC_HOME && screen_on && !acc_new && c.known && c.minute < 12 * 60 && wx_day != c.day && weather()) {
+        wx_day = c.day;
+        wx_card_at = clock_ms ? clock_ms : 1;
+        dirty = 1;
+    }
+    if (!acc_new || scene != SC_HOME || !screen_on) return;
+    if (!acc_new_at) { acc_new_at = clock_ms ? clock_ms : 1; burst(P_SPARKLE, 90, 150, 6); cue(SFX_CHEER); dirty = 1; }
+    else if (clock_ms - acc_new_at >= ACC_NEW_MS) { acc_new = 0; acc_new_at = 0; dirty = 1; }
+}
+
+void Game::add_star() {
+    if (s.stars == 0xFFFF) return;
+    s.stars++;
+    for (int a = 0; a < ACC_COUNT; a++)
+        if (ACC_STARS[a] && s.stars == ACC_STARS[a]) { acc_new = (u8)a; acc_new_at = 0; }   // shown at home next
+    want_save = 1;
+}
+
+void Game::math_answer(int i) {
+    if (m_right_at || m_done_at || i < 0 || i > 2) return;   // the right answer is on show: wait for the next
+    if (i == m_ok) {
+        if (!m_tries) m_right++;
+        m_right_at = clock_ms ? clock_ms : 1;
+        burst(P_CONFETTI, 68 + i * 116, 330, 6);
+        cue(SFX_CHEER);
+    } else {
+        m_tries++;
+        m_bad = (u8)i;
+        m_wrong_at = clock_ms ? clock_ms : 1;
+        cue(SFX_TAP);                      // gently: try another
+    }
+    dirty = 1;
+}
+
 void Game::open_toy(int toy) {             // Oyna's toy box
     switch (toy) {
+    case TOY_MATH:
+        m_n = m_right = 0;
+        m_done_at = 0;
+        if (m_level > 2) m_level = 1;
+        math_new();
+        go(SC_MATH);
+        break;
     case TOY_STARS: start_stars(); return;
     case TOY_MUSIC:
         note_count = 0; echo_i = 0; sel = 1;
@@ -1099,7 +1166,12 @@ void Game::open_toy(int toy) {             // Oyna's toy box
         go(SC_BALLOON);
         break;
     }
-    case TOY_DRESS: preview = s.accessory; go(SC_DRESS); break;
+    case TOY_DRESS:
+        preview = s.accessory;
+        dress_page = (u8)(s.accessory ? (s.accessory - 1) / DRESS_PER_PAGE : 0);
+        acc_locked_at = 0;
+        go(SC_DRESS);
+        break;
     default: go(SC_HOME); return;
     }
     cue(SFX_TAP);
@@ -1191,11 +1263,17 @@ void Game::mode_input(int type, int x, int y) {
     case SC_TOYS:
         if (type == IN_TOUCH) {
             for (int i = 0; i < TOY_COUNT; i++) {
-                int cx = i == TOY_HOME ? SCREEN_W / 2 : 68 + (i % 3) * 116, cy = 148 + (i / 3) * 116;
+                int cx, cy;
+                toy_at(i, &cx, &cy);
                 if (iabs(x - cx) <= 52 && iabs(y - cy) <= 52) { press(i); open_toy(i); return; }
             }
         } else if (type == IN_NEXT) { sel = (u8)((sel + 1) % TOY_COUNT); dirty = 1; cue(SFX_TAP); }
         else { press(sel); open_toy(sel); }                         // PWR or shake: the highlighted toy
+        break;
+    case SC_MATH:                          // three answers along the bottom; BOOT moves, PWR picks
+        if (type == IN_TOUCH) { if (y >= MATH_Y0 && y <= MATH_Y1) math_answer(x * 3 / SCREEN_W); }
+        else if (type == IN_NEXT) { sel = (u8)((sel + 1) % 3); dirty = 1; cue(SFX_TAP); }
+        else if (type == IN_SELECT) math_answer(sel);
         break;
     case SC_MUSIC:
         if (type == IN_TOUCH) {
@@ -1222,18 +1300,28 @@ void Game::mode_input(int type, int x, int y) {
             burst(P_SPARKLE, SCREEN_W / 2, 200, 6);
             cue(SFX_DRESS);
         } else if (type == IN_TOUCH) {
-            if (y >= 340 && y <= 440) {
-                int i = (x - 16) / 86;
-                if (x >= 16 && i >= 0 && i < ACC_COUNT) {
-                    preview = (u8)i;
-                    if (s.accessory != i) want_save = 1;
-                    s.accessory = (u8)i;
-                    dress_at = clock_ms ? clock_ms : 1;
-                    burst(P_SPARKLE, SCREEN_W / 2 + 40, 140, 3);
-                    cue(SFX_DRESS);
-                }
+            int tile = (x - DRESS_X0) / DRESS_STEP;
+            if (y < DRESS_Y0 - 12 || y > DRESS_Y1 + 10 || x < DRESS_X0 || tile >= DRESS_TILES) break;
+            int a = dress_tile(tile);
+            if (a == -2) { dress_page = (u8)((dress_page + 1) % DRESS_PAGES); dirty = 1; cue(SFX_TAP); }
+            else if (a >= 0 && !acc_open(a)) {   // still locked: a little shake, the stars it needs stay shown
+                acc_locked = (u8)a;
+                acc_locked_at = clock_ms ? clock_ms : 1;
+                dirty = 1;
+                cue(SFX_TAP);
+            } else if (a >= 0) {
+                preview = (u8)a;
+                if (s.accessory != a) want_save = 1;
+                s.accessory = (u8)a;
+                dress_at = clock_ms ? clock_ms : 1;
+                burst(P_SPARKLE, SCREEN_W / 2 + 40, 140, 3);
+                cue(SFX_DRESS);
             }
-        } else if (type == IN_NEXT || type == IN_SHAKE) { preview = (u8)((preview + 1) % ACC_COUNT); dirty = 1; }
+        } else if (type == IN_NEXT || type == IN_SHAKE) {   // BOOT previews the next one she has
+            do preview = (u8)((preview + 1) % ACC_COUNT); while (!acc_open(preview));
+            dress_page = (u8)(preview ? (preview - 1) / DRESS_PER_PAGE : dress_page);
+            dirty = 1;
+        }
         else if (type == IN_SELECT) {
             if (s.accessory != preview) want_save = 1;
             s.accessory = preview;
@@ -1338,7 +1426,7 @@ void Game::input(int type, int x, int y) {
     case SC_ASK:
         routine_input(type, x, y);
         break;
-    case SC_TOYS: case SC_MUSIC: case SC_CLOUD: case SC_DRESS: case SC_MARBLE: case SC_BALLOON:
+    case SC_TOYS: case SC_MUSIC: case SC_CLOUD: case SC_DRESS: case SC_MARBLE: case SC_BALLOON: case SC_MATH:
         mode_input(type, x, y);
         break;
     case SC_WASH:                          // pop the foam puffs (the bath finishes either way)
@@ -1892,7 +1980,22 @@ void Game::scene_timers() {
         break;
     case SC_PLAY:   if (scene_ms >= CELEBRATE_MS) go(SC_HOME); break;
     case SC_FEED:   if (scene_ms >= FEED_PICK_MS) eat(sel); break;
-    case SC_TOYS: case SC_MUSIC: case SC_CLOUD: case SC_DRESS: case SC_MARBLE: case SC_BALLOON:
+    case SC_TOYS: case SC_MUSIC: case SC_CLOUD: case SC_DRESS: case SC_MARBLE: case SC_BALLOON: case SC_MATH:
+        if (scene == SC_MATH && m_done_at && clock_ms - m_done_at >= MATH_DONE_MS) { go(SC_HOME); break; }
+        if (scene == SC_MATH && m_right_at && !m_done_at && clock_ms - m_right_at >= MATH_NEXT_MS) {
+            if (++m_n < MATH_ROUND) math_new();
+            else {                         // the round: a cheer, happier, harder next time if it went well
+                m_done_at = clock_ms ? clock_ms : 1;
+                s.stat[HAPPY] = (u16)clamp(s.stat[HAPPY] + TREAT_HAPPY);
+                if (m_right >= 3) add_star();   // a good round earns a star like a routine's yes
+                if (m_right >= 4 && m_level < 2) m_level++;
+                else if (m_right <= 2 && m_level > 0) m_level--;
+                burst(P_CONFETTI, SCREEN_W / 2, 200, 10);
+                cue(SFX_CHEER);
+                want_save = 1;
+            }
+            break;
+        }
         if (play_ms >= play_limit_ms() ||                                  // time's up / nobody playing
             (!tilt_game(scene) && idle_ms >= MODE_IDLE_MS) ||              // (tilting counts as playing)
             (scene == SC_MUSIC && scene_ms >= MUSIC_MS)) { go(SC_HOME); break; }
@@ -1934,7 +2037,7 @@ u32 Game::tick(u32 dt) {
     left -= d;
     acc_ms += d;
     while (acc_ms >= STEP_MS) {
-        if (s.hatched) { check_bedtime(); check_routine(); check_tv(); }   // every step (dark fast-forward too)
+        if (s.hatched) { check_bedtime(); check_routine(); check_tv(); acc_news(); }   // every step (dark fast-forward too)
         if (!screen_on && s.hatched && (scene == SC_HOME || scene == SC_SLEEP || scene == SC_AWAY ||
                                         scene == SC_LOUNGE)) {
             u32 n = acc_ms - acc_ms % STEP_MS;
@@ -2290,6 +2393,7 @@ void Game::listen_result(int a) {
         s.r_done |= bit;
         say_clip(Q_YES[q], bag_of(Q_YES, q, BAG_YES));
         if (q_star(q)) {
+            if (!(s.week[s.r_day % 7] & bit)) add_star();
             s.week[s.r_day % 7] |= (u16)bit;
             burst(P_STAR, SCREEN_W / 2, 150, 6);
             burst(P_CONFETTI, SCREEN_W / 2, 150, 4);

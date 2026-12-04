@@ -48,11 +48,12 @@ Needs Homebrew `llvm` and `lld` (`brew install llvm lld`); no emscripten.
 | Egg pick | four eggs, one per character, each in her colours with her own pattern (rainbow stripes, stars on violet, candy dots, waves); tap one to lift it and her face peeks out above the heart; tap it again or the heart to keep it. The choice is saved, and an old save keeps its unicorn |
 | Egg | every tap wobbles it and a crack spreads; after five taps (or shakes), or one minute, the shell splits, confetti flies and her face grows in |
 | Besle (feed) | apple, strawberry and carrot in turn, eaten from a bowl bite by bite with flying crumbs: hunger +35%, happiness +3% |
-| Oyna (play) | a toy box with four pictures and a house: stars, the music garden, the cloud and the mirror. Every mode has the house button and ends by itself (time's up, or 12 s with nobody playing) |
+| Oyna (play) | a toy box: stars, the music garden, the mirror, the cloud, the marble, the balloon, sums and the house. Every mode has the house button and ends by itself (time's up, or 12 s with nobody playing) |
 | Music garden | three singing flowers (C, E, G). Tap up to six; after a short pause she sings your tune back as one melody, with notes floating up |
 | Cloud | tilt the toy (or the emulator's slider / a phone) to steer her cloud under six falling feathers for 15 s; touching the left/right third works too |
-| Mirror | try on a bow, flower or tiara; it follows her head through every pose and is saved. Beside her, the four eggs' unicorns: a touch puts on that one's colours (Gece's wings included) and keeps her own name; her own face brings her own colours back |
+| Mirror | try on a bow, flower or tiara (the arrow tile turns the page); it follows her head through every pose and is saved. Four more are earned with routine stars: a party hat at 7, a star clip at 14, a flower wreath at 21, a wizard hat at 30. A locked one shows its star count and wiggles when touched, and a newly opened one is announced on the home screen. Beside her, the four eggs' unicorns: a touch puts on that one's colours (Gece's wings included) and keeps her own name; her own face brings her own colours back |
 | Stars, or shake the toy | **Yıldız yakala** (the house button goes home early): 15 s of popping big rising stars (touch, PWR on the selected star, or a shake), then she jumps after a ball and the stars are counted. Happiness +30% whatever the score (stars are for fun, not a grade); energy −10%, a bit hungrier and dirtier; refuses below 15% energy |
+| Sums (1+2) | five questions a round, adding and taking away with apples to count (taken-away apples are crossed out) and three answers to tap or pick with BOOT/PWR. A wrong answer wiggles and she tries again; three right in a round earns a star. Sums start within 10; four or five right moves up to 20, two or fewer down (to 5) |
 | Uyut (sleep) | lies down, the screen turns to night colours and a folded patchwork quilt waits: the first touch (or shake, or PWR) pulls it over her up to her chin, otherwise she tucks herself in after 4 s. While anyone is looking she dreams, a little animated cloud every 8 s: the first dream is something she did that day (her snack, bath bubbles, stars, songs, the cloud ride, her bow or tiara, hearts, the butterfly), the others anything from 14 dreams (a rainbow, a friend, the ball, the moon, the egg she came from, her garden...), never the same twice in a night. Energy refills in ~2 h; she wakes by herself, or on the next touch or shake |
 | Yıka (wash) | bubbles rise, the rainbow messes on the floor dissolve, a sparkle at the end: clean 100%, happiness +3%. Three foam puffs can be popped by touch for 5 s (time enough for a five-year-old); pop all three for a bubble crown (the wash ends the same either way) |
 | Butterfly | now and then a butterfly visits the home screen and lands on her; purely to look at, no sound, gone when the screen sleeps |
@@ -428,6 +429,8 @@ Chinese, Hindi, Arabic and Japanese would need glyphs the 8-pixel font cannot ho
   calendar decides (a little December snow). The town comes from ip-api.com (the request the time zone
   already makes), rounded to a tenth of a degree (~10 km), and only that goes to Open-Meteo (no key, plain
   HTTP, nothing else sent).
+- **The morning card**: the first time she is at home before noon on a day with a reading, a card shows the
+  weather (sun, clouds, rain or snow) and the temperature for 8 s. Pictures only, no voice.
 - **Night light**: when she falls asleep at bedtime the screen stays a soft light, the sleeping unicorn and
   her sky, then fades out over its last third. No sound. Parent settings > bedtime page: 10 (default), 20,
   30 minutes or off.

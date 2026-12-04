@@ -844,6 +844,26 @@ static int turn = 1;                       // -1: drawn facing the other way (a 
 static int acc_draw = -1;                  // dress-up preview; -1 = what she is wearing
 static int head_dy;                        // a nod: her head drawn this many sprite rows lower (standing poses)
 
+// The accessories she earns with stars (ACC_PARTY on), hand-drawn the size of the icons (9 x 8).
+static const char* const ACC_ART[ACC_COUNT - ACC_PARTY][8] = {
+    {"....y....", "...pbp...", "...ppp...", "..pbbpp..", "..ppppp..", ".pbbppbp.", ".ppppppp.", "yyyyyyyyy"},   // party hat
+    {"....y....", "...yyy...", "yyyyhyyyy", ".yyyyyyy.", "..yyyyy..", ".yyy.yyy.", ".yy...yy.", "........."},   // star clip
+    {".........", ".........", ".p.....y.", "pcp.b.ycy", "gpgbcbgyg", "ggggggggg", ".g.g.g.g.", "........."},   // flowers
+    {"......v..", ".....vv..", "....vvv..", "....vyv..", "...vvvvv.", "...vvyvv.", "..vvvvvvv", "ddddddddd"}};  // wizard
+static const char ACC_KEYS[] = "ypbhcgvd";
+
+// An accessory s pixels a cell, its bottom centre at (cx, bottom); `shadow`: one colour, a locked silhouette.
+static void acc_draw_at(int acc, int cx, int bottom, int s, const u16* pal, bool flip, u16 shadow = 0) {
+    if (acc <= ACC_NONE || acc >= ACC_COUNT) return;
+    int x0 = cx - UP_ICON_W * s / 2, y0 = bottom - UP_ICON_H * s;
+    if (acc <= ACC_TIARA) { blit2(UP_ICONS + (IC_BOW + acc - 1) * UP_ICON_W * UP_ICON_H, UP_ICON_W, UP_ICON_H, s, s, x0, y0, pal, flip); return; }
+    static const u16 COLS[8] = {YELLOW, PINK, rgb(0x4C, 0xC9, 0xF0), rgb(0xFF, 0xFF, 0xFF), YELLOW, rgb(0x3A, 0xA8, 0x5A),
+                                rgb(0x7B, 0x4B, 0xE0), rgb(0x4A, 0x2E, 0x9B)};
+    u16 one[8];
+    for (int i = 0; i < 8; i++) one[i] = shadow;
+    art(ACC_ART[acc - ACC_PARTY], 8, ACC_KEYS, shadow ? one : COLS, x0, y0, s, flip);
+}
+
 static void unicorn_side(const Game& g, int state, bool night, int frame, int dy) {
     const int sz = UP_SIDE_W * UP_SIDE_H;
     const u8* spr = UP_SIDE + ((g.look() * UP_SIDE_STATES + state) * 2 + frame) * sz;
@@ -879,8 +899,7 @@ static void unicorn_side(const Game& g, int state, bool night, int frame, int dy
         int ax = UP_HEAD[state][frame][0], ay = UP_HEAD[state][frame][1] + (rigged ? head_dy : 0);
         if (flip) ax = UP_SIDE_W - 1 - ax;
         const int s4 = SC * 2 / 3;         // drawn a bit finer than her own pixels
-        blit2(UP_ICONS + (IC_BOW + acc - 1) * UP_ICON_W * UP_ICON_H, UP_ICON_W, UP_ICON_H, s4, s4,
-              x0 + ax * sx - UP_ICON_W * s4 / 2, top + ay * sy - UP_ICON_H * s4 + P(8), night ? NIGHT : PAL, flip);
+        acc_draw_at(acc, x0 + ax * sx, top + ay * sy + P(8), s4, night ? NIGHT : PAL, flip);
     }
 }
 
@@ -1178,15 +1197,17 @@ static void balloon(const Game& g, int cx, int top, int s) {
 
 // Three to a row (the tilt games share the second), the way home below: 104 px tiles, clear of the round corners.
 static void scene_toys(const Game& g) {
-    static const int icons[TOY_COUNT] = {IC_STAR, IC_NOTE, IC_MIRROR, IC_CLOUD, IC_BALL, -1, IC_HOUSE};
+    static const int icons[TOY_COUNT] = {IC_STAR, IC_NOTE, IC_MIRROR, IC_CLOUD, IC_BALL, -1, -2, IC_HOUSE};
     header(g, T(S_TOYS), true);
     for (int i = 0; i < TOY_COUNT; i++) {
-        int cx = i == TOY_HOME ? SCREEN_W / 2 : 68 + (i % 3) * 116, cy = 148 + (i / 3) * 116;
+        int cx, cy;
+        toy_at(i, &cx, &cy);
         rrect(cx - 52, cy - 52, cx + 52, cy + 52, 18, SEL, i == g.sel ? PAL[UP_ACCENT[g.look()]] : TRACK, 3);
         int scale = 6;
         if (i == g.press_item && (int)(g.press_end - (g.clock_ms + g.acc_ms)) > 0) scale = 7;
         int bob = (i == g.sel && !g.calm()) ? wave(now(g), 1200, 3) : 0;
-        if (icons[i] < 0) balloon(g, cx, cy - 8 * (scale - 2) + bob, scale - 2);
+        if (icons[i] == -2) text("1+2", cx, cy - 12 + bob, scale - 3, YELLOW);   // the sums
+        else if (icons[i] < 0) balloon(g, cx, cy - 8 * (scale - 2) + bob, scale - 2);
         else icon(icons[i], scale, cx - UP_ICON_W * scale / 2, cy - UP_ICON_H * scale / 2 + bob);
     }
 }
@@ -1336,7 +1357,6 @@ static void scene_balloon(const Game& g) {
 }
 
 static void scene_dress(const Game& g) {
-    static const int icons[ACC_COUNT] = {-1, IC_BOW, IC_FLOWER, IC_TIARA};
     header(g, T(S_MIRROR), true);
     house_button();
     ground(g, false);
@@ -1351,17 +1371,30 @@ static void scene_dress(const Game& g) {
         blit(UP_FRONT + ((i * UP_MOODS + M_HAPPY) * 2) * UP_FRONT_W * UP_FRONT_H, UP_FRONT_W, UP_FRONT_H, 1,
              x0 + (LOOK_TILE - UP_FRONT_W) / 2, y0 + (LOOK_TILE - UP_FRONT_H) / 2, PAL);
     }
-    for (int i = 0; i < ACC_COUNT; i++) {
-        int x0 = 16 + i * 86;               // 4 x 78 + 3 x 8 = 336: centred, 16 px each side
-        u16 line = i == g.s.accessory ? PAL[UP_ACCENT[g.look()]] : i == g.preview ? LILAC : TRACK;
-        rrect(x0, 352, x0 + 78, 430, 14, SEL, line, 3);
-        if (icons[i] < 0) {                // "nothing": a ring with a slash, on the icons' 5 px grid
+    u32 t = g.clock_ms + g.acc_ms;
+    for (int i = 0; i < DRESS_TILES; i++) {   // "none", three of this page, the next page
+        int a = g.dress_tile(i), x0 = DRESS_X0 + i * DRESS_STEP, cx = x0 + DRESS_W / 2, cy = (DRESS_Y0 + DRESS_Y1) / 2;
+        bool open = g.acc_open(a), shake = a == g.acc_locked && g.acc_locked_at && t - g.acc_locked_at < 450 && !g.calm();
+        int dx = shake ? wave(t - g.acc_locked_at, 150, 5) : 0;
+        u16 line = a >= 0 && a == g.s.accessory ? PAL[UP_ACCENT[g.look()]] : a >= 0 && a == g.preview ? LILAC : TRACK;
+        rrect(x0 + dx, DRESS_Y0, x0 + DRESS_W + dx, DRESS_Y1, 14, SEL, line, 3);
+        if (a == ACC_NONE) {               // "nothing": a ring with a slash, on the icons' 5 px grid
             static const char* const NONE[9] = {"..lllll..", ".l.....l.", "l.....l.l", "l....l..l", "l...l...l",
                                                 "l..l....l", "l.l.....l", ".l.....l.", "..lllll.."};
             static const u16 NONE_COL[1] = {DIM};
-            art(NONE, 9, "l", NONE_COL, x0 + 39 - 22, 391 - 22, 5);
-        } else {
-            icon(icons[i], 5, x0 + 39 - UP_ICON_W * 5 / 2, 391 - UP_ICON_H * 5 / 2);
+            art(NONE, 9, "l", NONE_COL, cx - 18, cy - 18, 4);
+        } else if (a == -2) {              // the next page: an arrow, and a dot per page
+            for (int k = 0; k < 9; k++) fill(cx - 8 + k * 2, cy - 14 + k * 2 - 6, cx - 6 + k * 2, cy + 14 - k * 2 - 6, LILAC);
+            for (int p = 0; p < DRESS_PAGES; p++)
+                ellipse(cx - (DRESS_PAGES - 1) * 7 + p * 14, cy + 24, 3, 3, p == g.dress_page ? YELLOW : TRACK);
+        } else if (a > ACC_NONE && open) {
+            acc_draw_at(a, cx + dx, cy + UP_ICON_H * 5 / 2, 5, PAL, false);
+        } else if (a > ACC_NONE) {         // not yet: its shape, and the stars still to collect
+            acc_draw_at(a, cx + dx, cy + UP_ICON_H * 4 / 2 - 8, 4, PAL, false, TRACK);
+            char n[8];
+            utoa(ACC_STARS[a] > g.s.stars ? ACC_STARS[a] - g.s.stars : 0, n);
+            icon(IC_STAR, 2, cx - 20 + dx, cy + 14);
+            text(n, cx + 10 + dx, cy + 16, 2, YELLOW);
         }
     }
     particles(g, HEADER_Y1);
@@ -1565,6 +1598,35 @@ static void scene_home(const Game& g) {
         icon(album_icon(last / ALBUM_PICS, last % ALBUM_PICS), sc, x - UP_ICON_W * sc / 2, y - UP_ICON_H * sc / 2);
         sparkle(x + 30, y - 10, 2, YELLOW);
     }
+    if (g.acc_new && g.acc_new_at) {       // a new accessory, earned with her stars: a card with it and a star
+        int y = 100 + (g.calm() ? 0 : wave(now(g), 1400, 3));
+        rrect(14, y, 150, y + 70, 16, INK, YELLOW, 3);
+        acc_draw_at(g.acc_new, 56, y + 58, 5, PAL, false);
+        icon(IC_STAR, 4, 96, y + 20);
+    }
+    if (g.wx_card() && !g.acc_new) {       // good morning: what it is like outside today
+        int y = 100;
+        rrect(14, y, 170, y + 74, 16, INK, rgb(0x4C, 0xC9, 0xF0), 3);
+        static const u16 SUNC[4] = {YELLOW, rgb(0xFF, 0xB3, 0x47), rgb(0xFF, 0xF6, 0xC8), rgb(0xFF, 0xC8, 0x4D)};
+        static const u16 GREY[2] = {rgb(0xB8, 0xC4, 0xDC), rgb(0x8E, 0x9C, 0xBC)}, DROP[1] = {rgb(0x2E, 0x7C, 0xD0)};
+        static const u16 FLAKE[1] = {rgb(0x6F, 0xB6, 0xF0)};
+        static const char* const DROP_ART[2] = {"d", "d"};
+        int w = g.weather();
+        if (w == W_CLEAR) art(SUN, 17, "yohr", SUNC, 24, y + 4, 4);
+        else {
+            if (w == W_CLOUDS) art(SUN, 17, "yoh", SUNC, 56, y + 4, 3);   // a bit of sun behind the cloud
+            art(CLOUD, 11, "ws", GREY, 22, y + 14, 3);
+            for (int k = 0; w == W_RAIN && k < 4; k++) art(DROP_ART, 2, "d", DROP, 36 + k * 14, y + 52 + (k & 1) * 6, 3);
+            for (int k = 0; w == W_SNOW && k < 3; k++) art(D_FLAKE, 5, "w", FLAKE, 32 + k * 20, y + 50 + (k & 1) * 4, 2);
+        }
+        char n[12];
+        int k = 0;
+        if (g.temp_c < 0) n[k++] = '-';
+        utoa((u32)(g.temp_c < 0 ? -g.temp_c : g.temp_c), n + k);
+        while (n[k]) k++;
+        n[k++] = (char)0xC2; n[k++] = (char)0xB0; n[k] = 0;   // "°"
+        text(n, 136, y + 26, 3, rgb(0x2B, 0x18, 0x40));
+    }
     if (g.greeting) {                      // "hello! remember our snack?"
         static const int treats[TREAT_COUNT] = {IC_APPLE, IC_STRAWBERRY, IC_CARROT};
         icon_bubble(side_x(g) + P(g.facing < 0 ? 40 : 200), side_y(g) + P(6), IC_HEART,
@@ -1656,7 +1718,8 @@ static void dream_scene(const Game& g, int d, int cx, int cy, u32 t) {
         break;
     }
     case D_CROWN:
-        icon_c(g.s.accessory ? IC_BOW + g.s.accessory - 1 : IC_TIARA, 5, cx, cy);
+        if (g.s.accessory >= ACC_PARTY) acc_draw_at(g.s.accessory, cx, cy + UP_ICON_H * 5 / 2, 5, PAL, false);
+        else icon_c(g.s.accessory ? IC_BOW + g.s.accessory - 1 : IC_TIARA, 5, cx, cy);
         if ((t / 300) & 1) sparkle(cx - 34, cy - 14, 2, YELLOW); else sparkle(cx + 34, cy + 10, 2, PINK);
         break;
     case D_HEARTS:
@@ -1910,6 +1973,53 @@ static void hhmm(int minute, char (&out)[8]) {   // minutes after midnight -> "1
     char t[4];
     out[0] = 0;
     two(minute / 60, t); cat(out, t); cat(out, ":"); two(minute % 60, t); cat(out, t);
+}
+
+// SC_MATH: "3 + 2 = ?" with apples to count, three answers to touch; a round of MATH_ROUND sums.
+static void scene_math(const Game& g) {
+    header(g, T(S_MATH), true);
+    house_button();
+    u32 t = g.clock_ms + g.acc_ms;
+    bool right = g.m_right_at != 0;
+    if (g.m_done_at) {                     // the round: her happy face, SÜPER!, a star per sum right at the first try
+        unicorn_front(g, M_HAPPY, 22, 2);
+        text_fit(T(S_SUPER), SCREEN_W / 2, 190, 4, YELLOW);
+        for (int i = 0; i < MATH_ROUND; i++)
+            icon(i < g.m_right ? IC_STAR : IC_STAR, 4, SCREEN_W / 2 - MATH_ROUND * 24 + i * 48 + 6, 260);
+        for (int i = g.m_right; i < MATH_ROUND; i++)   // the ones not got: just their outline
+            fill(SCREEN_W / 2 - MATH_ROUND * 24 + i * 48 + 6, 260, SCREEN_W / 2 - MATH_ROUND * 24 + i * 48 + 42, 292, BLACK);
+        particles(g);
+        return;
+    }
+    char q[24] = "", n[8];
+    utoa(g.m_a, n); cat(q, n); cat(q, g.m_op ? " - " : " + ");
+    utoa(g.m_b, n); cat(q, n); cat(q, " = ");
+    if (right) utoa(g.m_ans[g.m_ok], n); else { n[0] = '?'; n[1] = 0; }
+    cat(q, n);
+    text_fit(q, SCREEN_W / 2, 132, 4, right ? rgb(0x5E, 0xE0, 0x7A) : INK);
+    if (g.m_a <= 10 && g.m_b <= 10) {      // apples to count: the second group, taken away, is faded
+        for (int k = 0; k < (g.m_op ? 1 : 2); k++) {   // taking away: one group, the ones taken crossed out
+            int cnt = k ? g.m_b : g.m_a, x0 = k ? 206 : g.m_op ? SCREEN_W / 2 - 70 : 22;
+            for (int i = 0; i < cnt; i++) {
+                int x = x0 + i % 5 * 28, y = 186 + i / 5 * 26;
+                icon(IC_APPLE, 3, x, y);
+                if (g.m_op && k == 0 && i >= g.m_a - g.m_b) fill(x, y + 10, x + 27, y + 13, BLACK);   // eaten
+            }
+        }
+        if (!g.m_op) text("+", SCREEN_W / 2, 200, 3, DIM);
+    }
+    for (int i = 0; i < MATH_ROUND; i++)   // how far into the round
+        ellipse(SCREEN_W / 2 - (MATH_ROUND - 1) * 12 + i * 24, 280, 5, 5, i < g.m_n ? YELLOW : i == g.m_n ? LILAC : TRACK);
+    for (int i = 0; i < 3; i++) {
+        int cx = SCREEN_W / 6 + i * SCREEN_W / 3, shake = 0;
+        bool bad = i == g.m_bad && g.m_wrong_at && t - g.m_wrong_at < MATH_SHAKE_MS;
+        if (bad && !g.calm()) shake = wave(t - g.m_wrong_at, 150, 6);
+        u16 edge = right && i == g.m_ok ? rgb(0x5E, 0xE0, 0x7A) : bad ? rgb(0xFF, 0x5C, 0x6E) : i == g.sel ? LILAC : TRACK;
+        rrect(cx - 54 + shake, MATH_Y0 + 4, cx + 54 + shake, MATH_Y1 - 4, 18, SEL, edge, 3);
+        utoa(g.m_ans[i], n);
+        text(n, cx + shake, (MATH_Y0 + MATH_Y1) / 2 - 20, 5, INK);
+    }
+    particles(g);
 }
 
 // SC_SETTINGS page 2: bedtime and wake-up time. Left half of a row: -10 min, right half: +10 min.
@@ -2468,8 +2578,7 @@ static void playmate(const Game& g, int ch, int state, int frame, int x, int fee
     if (ch != g.look() || acc <= ACC_NONE || acc >= ACC_COUNT) return;
     int ax = UP_HEAD[state][frame][0] + hdx, ay = UP_HEAD[state][frame][1] + hdy, s4 = s * 2 / 3;
     if (flip) ax = UP_SIDE_W - 1 - ax;
-    blit2(UP_ICONS + (IC_BOW + acc - 1) * UP_ICON_W * UP_ICON_H, UP_ICON_W, UP_ICON_H, s4, s4,
-          x + ax * s - UP_ICON_W * s4 / 2, top + ay * s - UP_ICON_H * s4 + s * 8 / 6, pal, flip);
+    acc_draw_at(acc, x + ax * s, top + ay * s + s * 8 / 6, s4, pal, flip);
 }
 // her muzzle in a standing pose (sprite pixel 35, 21): where she holds and touches things
 static int muzzle_x(int x, int s, int hdx, bool flip) { return x + (flip ? 4 - hdx : 35 + hdx) * s + s / 2; }
@@ -3077,6 +3186,7 @@ void render_band(const Game& g, u16* buf, int y0, int y1) {
     case SC_CLOUD: scene_cloud(g); break;
     case SC_MARBLE: scene_marble(g); break;
     case SC_BALLOON: scene_balloon(g); break;
+    case SC_MATH: scene_math(g); break;
     case SC_DRESS: scene_dress(g); break;
     case SC_ALBUM: scene_album(g); break;
     case SC_LOUNGE: scene_lounge(g); break;

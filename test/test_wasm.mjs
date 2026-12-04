@@ -231,7 +231,7 @@ test("toy box: music, tilt-a-cloud and the mirror", () => {
   tapMenu(1);
   w.up_input(IN.TOUCH, 300, 148);
   assert.equal(w.up_scene(), SC.DRESS);
-  w.up_input(IN.TOUCH, 24 + 3 * 86 + 39, 390);
+  w.up_input(IN.TOUCH, 16 + 3 * 68 + 32, 390);         // DRESS_X0 + tile * DRESS_STEP: the tiara, page one
   assert.equal(w.up_accessory(), 3, "wearing the tiara");
 });
 

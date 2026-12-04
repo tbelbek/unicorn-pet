@@ -1424,7 +1424,9 @@ TEST(toy_box_routes) {
     g.input(IN_SELECT, 0, 0); EQ(g.scene, SC_BALLOON);   // BOOT to the sixth tile, PWR opens it
     g.input(IN_TOUCH, 320, 40);
     tap_menu(g, MENU_PLAY);
-    g.input(IN_TOUCH, 184, 380); EQ(g.scene, SC_HOME);   // the home tile below
+    g.input(IN_TOUCH, 242, 380); EQ(g.scene, SC_HOME);   // the home tile below
+    tap_menu(g, MENU_PLAY);
+    g.input(IN_TOUCH, 126, 380); EQ(g.scene, SC_MATH); g.input(IN_TOUCH, 320, 40);   // the sums beside it
     tap_menu(g, MENU_PLAY);
     g.input(IN_TOUCH, 300, 148); EQ(g.scene, SC_DRESS); g.input(IN_TOUCH, 320, 40);
     tap_menu(g, MENU_PLAY);
@@ -1433,7 +1435,7 @@ TEST(toy_box_routes) {
     g.input(IN_TOUCH, 320, HOUSE_Y1 + 1); EQ(g.scene, SC_MUSIC);
     g.input(IN_TOUCH, HOUSE_X0, HOUSE_Y1); EQ(g.scene, SC_HOME);
     tap_menu(g, MENU_PLAY);
-    g.input(IN_TOUCH, SCREEN_W / 2, 380); EQ(g.scene, SC_HOME);   // the house card
+    g.input(IN_TOUCH, 242, 380); EQ(g.scene, SC_HOME);   // the house card
     tap_menu(g, MENU_PLAY);
     run(g, MODE_IDLE_MS + 200);
     EQ(g.scene, SC_HOME);                  // nobody chose: back home
@@ -1472,6 +1474,44 @@ TEST(music_garden_echoes_the_tune_once) {
     g.input(IN_TOUCH, 320, 40);            // leave right away
     g.take_sfx();
     for (int t = 0; t < 40; t++) { u32 f = g.tick(100); CHECK(!(f & F_SOUND)); }   // no echo after exit
+}
+
+TEST(sums_for_a_child_who_knows_her_numbers) {
+    for (u32 seed = 1; seed < 300; seed++) {   // every sum: answers from 0 up, three different ones, one right
+        Game g = hatched(seed);
+        for (int lvl = 0; lvl < 3; lvl++) {
+            g.m_level = (u8)lvl;
+            for (int k = 0; k < 20; k++) {
+                g.math_new();
+                int ans = g.m_op ? g.m_a - g.m_b : g.m_a + g.m_b, max = lvl == 0 ? 5 : lvl == 1 ? 10 : 20;
+                CHECK(ans >= 0 && ans <= max && g.m_b >= 1);
+                EQ(g.m_ans[g.m_ok], ans);
+                CHECK(g.m_ans[0] != g.m_ans[1] && g.m_ans[1] != g.m_ans[2] && g.m_ans[0] != g.m_ans[2]);
+            }
+        }
+    }
+    Game g = hatched();
+    EQ(g.m_level, 1);                          // she starts at sums to 10
+    tap_menu(g, MENU_PLAY);
+    g.input(IN_TOUCH, 126, 380); EQ(g.scene, SC_MATH);
+    int happy = g.stat(HAPPY);
+    for (int q = 0; q < MATH_ROUND; q++) {
+        int a = g.m_a, b = g.m_b, wrong = (g.m_ok + 1) % 3;
+        if (q == 0) {                          // a wrong answer: the same sum stays, try again
+            g.input(IN_TOUCH, SCREEN_W / 6 + wrong * SCREEN_W / 3, (MATH_Y0 + MATH_Y1) / 2);
+            run(g, MATH_NEXT_MS + 200);
+            EQ(g.m_a, a); EQ(g.m_b, b); EQ(g.m_n, 0);
+        }
+        g.input(IN_TOUCH, SCREEN_W / 6 + g.m_ok * SCREEN_W / 3, (MATH_Y0 + MATH_Y1) / 2);
+        CHECK(g.m_right_at);
+        run(g, MATH_NEXT_MS + 200);
+    }
+    CHECK(g.m_done_at); EQ(g.m_right, MATH_ROUND - 1);   // the first sum took two tries
+    CHECK(g.stat(HAPPY) > happy);
+    EQ(g.m_level, 2);                          // four right first time: bigger sums next round
+    render(g, fb); CHECK(text_overflows() == 0);
+    run(g, MATH_DONE_MS + 200);
+    EQ(g.scene, SC_HOME);
 }
 
 TEST(night_light_after_bedtime) {
@@ -1556,6 +1596,63 @@ TEST(mirror_colours_keep_her_name) {
     EQ(look_at(LOOK_XL + 5, LOOK_Y0 + LOOK_TILE + 5), -1);
 }
 
+// the mirror's row: "none" first, the others three to a page behind the arrow
+static void tap_accessory(Game& g, int a) {
+    auto tap = [&](int tile) { g.input(IN_TOUCH, DRESS_X0 + tile * DRESS_STEP + DRESS_W / 2, (DRESS_Y0 + DRESS_Y1) / 2); };
+    if (a == ACC_NONE) { tap(0); return; }
+    for (int k = 0; k < DRESS_PAGES && g.dress_page != (a - 1) / DRESS_PER_PAGE; k++) tap(DRESS_TILES - 1);
+    tap(1 + (a - 1) % DRESS_PER_PAGE);
+}
+
+TEST(the_mornings_weather_card) {
+    Game g = hatched();
+    g.set_wall(at(2026, 12, 4, 8, 0)); run(g, 300);
+    CHECK(!g.wx_card());                       // no reading yet: nothing
+    g.set_weather(W_RAIN, 6); run(g, 300);
+    CHECK(g.wx_card());                        // the first look of the morning: today's weather
+    run(g, WX_CARD_MS + 200);
+    CHECK(!g.wx_card());
+    g.set_weather(W_SNOW, -3); run(g, 300);
+    CHECK(!g.wx_card());                       // once a morning
+    render(g, fb); CHECK(text_overflows() == 0);
+    Game a = hatched();                        // the afternoon: no card
+    a.set_wall(at(2026, 12, 4, 14, 0)); a.set_weather(W_CLEAR, 20); run(a, 300);
+    CHECK(!a.wx_card());
+    a.set_wall(at(2026, 12, 5, 9, 0)); a.set_weather(W_CLOUDS, 1); run(a, 300);   // (a Saturday: up at 8)
+    CHECK(a.wx_card());                        // the next morning: again
+}
+
+TEST(stars_unlock_accessories) {
+    Game g = hatched();
+    EQ(g.s.stars, 0);
+    tap_menu(g, MENU_PLAY);
+    g.input(IN_TOUCH, 300, 148); EQ(g.scene, SC_DRESS);
+    tap_accessory(g, ACC_PARTY);               // locked: nothing changes, the tile shakes
+    EQ(g.s.accessory, ACC_NONE); EQ(g.acc_locked, ACC_PARTY);
+    render(g, fb); CHECK(text_overflows() == 0);
+    for (int i = 0; i < 6; i++) g.add_star();
+    EQ(g.acc_new, 0);
+    g.add_star();                              // the seventh: the party hat, announced at home
+    EQ(g.acc_new, ACC_PARTY); CHECK(g.acc_open(ACC_PARTY)); CHECK(!g.acc_open(ACC_STARCLIP));
+    tap_accessory(g, ACC_PARTY);
+    EQ(g.s.accessory, ACC_PARTY);
+    for (int i = 0; i < 2; i++) g.input(IN_NEXT, 0, 0);   // BOOT skips the locked ones
+    CHECK(g.acc_open(g.preview));
+    u8 buf[SAVE_SIZE]; g.save(buf);             // stars and the hat survive a power cut
+    Game h; h.init(1); CHECK(h.load(buf, SAVE_SIZE));
+    EQ(h.s.stars, 7); EQ(h.s.accessory, ACC_PARTY);
+    g.input(IN_TOUCH, 320, 40); run(g, 300);    // home: the news, for a while
+    EQ(g.scene, SC_HOME);
+    CHECK(g.acc_new_at);
+    run(g, ACC_NEW_MS + 500);
+    EQ(g.acc_new, 0);
+    Game m = hatched();                         // a good round of sums earns a star too
+    tap_menu(m, MENU_PLAY);
+    m.input(IN_TOUCH, 126, 380);
+    for (int q = 0; q < MATH_ROUND; q++) { m.input(IN_TOUCH, SCREEN_W / 6 + m.m_ok * SCREEN_W / 3, 350); run(m, MATH_NEXT_MS + 200); }
+    EQ(m.s.stars, 1);
+}
+
 TEST(dress_up_roundtrip) {
     Game g = hatched();
     tap_menu(g, MENU_PLAY);
@@ -1564,14 +1661,15 @@ TEST(dress_up_roundtrip) {
     g.input(IN_NEXT, 0, 0);                // BOOT only previews...
     EQ(g.preview, ACC_BOW);
     EQ(g.s.accessory, ACC_NONE);           // ...nothing is kept yet
+    g.s.stars = 30;                            // (every one earned: the stars have their own test)
     for (int a = ACC_NONE; a < ACC_COUNT; a++) {
-        g.input(IN_TOUCH, 24 + a * 86 + 39, 390);
+        tap_accessory(g, a);
         EQ(g.s.accessory, a);
         u8 buf[SAVE_SIZE]; g.save(buf);
         Game h; h.init(1); CHECK(h.load(buf, sizeof buf));
         EQ(h.s.accessory, a);
     }
-    g.input(IN_TOUCH, 24 + ACC_TIARA * 86 + 39, 390);
+    tap_accessory(g, ACC_TIARA);
     g.tick(100);
     shot(g, "26_dress");
     g.input(IN_TOUCH, 320, 40);
@@ -4057,7 +4155,7 @@ int main() {
         T(minigame_joy_does_not_depend_on_the_score), T(minigame_stars_keep_coming),
         T(event_play_refused_when_tired), T(event_sleep_until_rested), T(event_sleep_woken_early),
         T(event_wash_dissolves_messes), T(messes_follow_cleanliness),
-        T(event_pet_hearts_and_rationed_happiness), T(event_info_from_the_header), T(render_band_matches_render), T(bedtime_reaches_the_toys_and_the_egg), T(mirror_colours_keep_her_name), T(night_light_after_bedtime), T(the_calendar_days),
+        T(event_pet_hearts_and_rationed_happiness), T(event_info_from_the_header), T(render_band_matches_render), T(bedtime_reaches_the_toys_and_the_egg), T(mirror_colours_keep_her_name), T(night_light_after_bedtime), T(sums_for_a_child_who_knows_her_numbers), T(stars_unlock_accessories), T(the_mornings_weather_card), T(the_calendar_days),
         T(idle_life_blinks_walks_and_hit_box_follows), T(needy_unicorn_stays_put),
         T(cosmetics_pause_while_the_screen_is_dark),
         T(screen_turns_off_and_first_touch_only_wakes), T(menu_strip_takes_the_nearest_button),

@@ -24,7 +24,7 @@ SIDE_STATES = [("stand", m) for m in MOODS] + [("sleep", "idle"), ("eat", "idle"
 ICONS = ["apple", "heart", "star", "bubble", "moon", "ball", "strawberry", "carrot", "hand",
          "note", "cloud", "mirror", "house", "bow", "flower", "tiara"]
 import i18n  # noqa: E402  (tools/i18n.py: the letters every language needs)
-BASE_GLYPHS = [chr(c) for c in range(32, 127)] + list("ÇçĞğİıÖöŞşÜü·×")
+BASE_GLYPHS = [chr(c) for c in range(32, 127)] + list("ÇçĞğİıÖöŞşÜü·×°")
 GLYPHS = BASE_GLYPHS + [c for c in i18n.letters() if c not in BASE_GLYPHS]
 
 palette = ["#000000"]          # slot 0 = transparent
