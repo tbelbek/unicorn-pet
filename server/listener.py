@@ -93,6 +93,7 @@ def load_config():
     cfg["journal"] = Path(cfg["journal_dir"]).expanduser()
     cfg["tv"] = Path(cfg["tv_dir"]).expanduser()
     cfg["state"] = Path(os.environ.get("UNICORN_STATE", DATA / "state.json"))
+    cfg["answers"] = Path(os.environ.get("UNICORN_ANSWERS", DATA / "answers"))
     return cfg
 
 
@@ -289,6 +290,23 @@ def reserve(path):
             return p
         except FileExistsError:
             p, n = path.with_name(f"{path.stem}-{n}{path.suffix}"), n + 1
+
+
+def keep_answer(cfg, key, when, wav, res):
+    """The parent's opt-in ("keep_answers": N in personal.json, 0 = off): the last N answers as heard, a WAV and
+    its transcript, so a misheard "evet" can be listened to and the yes/no rules tuned. Never leaves the Mac."""
+    n = int(cfg.get("keep_answers") or 0)
+    if n <= 0:
+        return
+    d = cfg["answers"]
+    d.mkdir(parents=True, exist_ok=True)
+    os.chmod(d, 0o700)
+    wav_path = reserve(d / f"{when:%Y-%m-%d_%H%M%S}_{key}_{res.get('answer', 'ok')}.wav")
+    wav_path.write_bytes(wav)
+    wav_path.with_suffix(".txt").write_text(res.get("text", ""), encoding="utf-8")
+    for old in sorted(d.glob("*.wav"))[:-n]:   # names start with the date and time: the oldest sort first
+        old.unlink()
+        old.with_suffix(".txt").unlink(missing_ok=True)
 
 
 def question_text(key, name):
@@ -539,6 +557,10 @@ class Handler(BaseHTTPRequestHandler):
         else:
             res = {"answer": classify_yesno(text) if text else "silent", "text": text}
         self.log_message("%s %s %s -> %s in %.2f s", path, key, kind, res.get("answer", "ok"), time.monotonic() - t0)
+        try:
+            keep_answer(self.cfg, key, when, wav, res)
+        except OSError as e:                   # a full disk never costs the child her answer
+            self.log_message("keep_answer failed: %s", type(e).__name__)
         self.send(200, res)
 
     def login(self):

@@ -36,14 +36,18 @@ def reply(s, prefixes, timeout=10.0):
             continue
         if line.startswith(("SHOT ", "WAV")) and ("SHOT" in prefixes or "WAV" in prefixes):
             head, body = line, []
-            while True:
+            quiet = time.time() + 5.0             # the board went away mid-dump (reset, cable): give up, not hang
+            while time.time() < quiet:
                 b = s.readline().decode("ascii", "replace").strip()
+                if b:
+                    quiet = time.time() + 5.0
                 if b == "END":
                     return head, base64.b64decode("".join(body))
                 if b and len(b) <= 76 and all(c in B64 for c in b):
                     body.append(b)
                 elif b:                           # another task's log line landed inside the dump
                     print("  |", b)
+            raise TimeoutError(f"{head[:20]}: no END")
         if line.startswith(prefixes) or line[1:].startswith(prefixes):   # (the first byte after open can be lost)
             return line, None
         print("  |", line)                       # the firmware's own log, passed through
@@ -88,7 +92,7 @@ def command(s, cmd, out=None):
         except TimeoutError:
             pass
         return head
-    return reply(s, ("OK", "ERR", "INFO", "I2C", "NAPS", "RAILS", "CODEC", "BATLOG", "RSTLOG"))[0]
+    return reply(s, ("OK", "ERR", "INFO", "I2C", "NAPS", "RAILS", "CODEC", "BATLOG", "RSTLOG", "SAVECOPY"))[0]
 
 
 def main():

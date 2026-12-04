@@ -454,6 +454,7 @@ TEST(render_band_matches_render) {
     for (int toy : {-1, 184, 300})                                     // the toy box, the ball, the balloon
         for (int hour : {11, 18, 22}) {
             Game m = hatched();
+            m.s.opts |= OPT_NO_BEDTIME;                                // night colours here, not bedtime
             m.set_wall(at(2026, 7, 1, hour, 0));
             tap_menu(m, MENU_PLAY);
             if (toy > 0) m.input(IN_TOUCH, toy, 264);
@@ -463,6 +464,36 @@ TEST(render_band_matches_render) {
             }
             CHECK(m.scene == (toy < 0 ? SC_TOYS : toy == 184 ? SC_MARBLE : SC_BALLOON));
         }
+}
+
+TEST(bedtime_reaches_the_toys_and_the_egg) {
+    Game p = hatched();                        // switched on in the drowsy hour: straight to sleep
+    p.set_wall(at(2026, 7, 1, 19, 45));
+    run(p, 300);
+    EQ(p.scene, SC_SLEEP);
+    Game m = hatched();                        // in the toy box when sleep time comes: the game ends, she sleeps
+    m.set_wall(at(2026, 7, 1, 18, 0));
+    run(m, 300);
+    m.set_wall(at(2026, 7, 1, 20, 25));
+    run(m, 300);
+    tap_menu(m, MENU_PLAY);
+    EQ(m.scene, SC_TOYS);
+    m.set_wall(at(2026, 7, 1, 20, 31));
+    run(m, 300);
+    EQ(m.scene, SC_SLEEP);
+    m.input(IN_TOUCH, 46 + MENU_STEP, 400); run(m, 300);
+    EQ(m.scene, SC_SLEEP);                     // and the menu does not bring the toys back
+    Game e; e.init(3);                         // a new egg at night: taps do not hatch it before morning
+    e.set_wall(at(2026, 7, 1, 22, 0));
+    e.input(IN_SELECT, 0, 0); run(e, 300);
+    EQ(e.scene, SC_EGG);
+    for (int i = 0; i < EGG_TAPS + 2; i++) { e.input(IN_TOUCH, 184, 220); run(e, 200); }
+    EQ(e.scene, SC_EGG); EQ(e.s.hatched, 0);
+    run(e, EGG_HATCH_MS + 5000);               // nor does it hatch by itself in the night
+    EQ(e.scene, SC_EGG); EQ(e.s.hatched, 0);
+    e.set_wall(at(2026, 7, 2, 7, 30));
+    for (int i = 0; i <= EGG_TAPS; i++) { e.input(IN_TOUCH, 184, 220); run(e, 200); }   // (the first wakes the screen)
+    CHECK(e.s.hatched || e.scene == SC_HATCH);   // morning: the taps work again
 }
 
 TEST(event_info_from_the_header) {
@@ -1443,6 +1474,31 @@ TEST(music_garden_echoes_the_tune_once) {
     for (int t = 0; t < 40; t++) { u32 f = g.tick(100); CHECK(!(f & F_SOUND)); }   // no echo after exit
 }
 
+TEST(mirror_colours_keep_her_name) {
+    Game g = hatched();
+    int me = g.s.character, other = (me + 1) % 4;
+    tap_menu(g, MENU_PLAY);
+    g.input(IN_TOUCH, 300, 148);
+    EQ(g.scene, SC_DRESS);
+    EQ(g.look(), me);
+    render(g, fb); u32 before = 0; for (int i = 0; i < SCREEN_W * SCREEN_H; i++) before = before * 31 + fb[i];
+    int tx = (other < 2 ? LOOK_XL : LOOK_XR) + LOOK_TILE / 2, ty = LOOK_Y0 + other % 2 * LOOK_DY + LOOK_TILE / 2;
+    EQ(look_at(tx, ty), other);
+    g.input(IN_TOUCH, tx, ty);
+    EQ(g.look(), other); EQ(g.s.character, me);   // another egg's colours, her own name
+    run(g, 800);
+    render(g, fb); u32 after = 0; for (int i = 0; i < SCREEN_W * SCREEN_H; i++) after = after * 31 + fb[i];
+    CHECK(before != after);
+    u8 buf[SAVE_SIZE]; g.save(buf);                // kept through a power cut
+    Game h; h.init(9); CHECK(h.load(buf, SAVE_SIZE));
+    EQ(h.look(), other); EQ(h.s.character, me);
+    int mx = (me < 2 ? LOOK_XL : LOOK_XR) + 5, my = LOOK_Y0 + me % 2 * LOOK_DY + 5;
+    g.input(IN_TOUCH, mx, my);                     // her own tile: back to her own colours
+    EQ(g.look(), me); EQ(g.s.look, 0);
+    EQ(look_at(LOOK_XL + LOOK_TILE + 5, LOOK_Y0 + 5), -1);   // between the tiles: nothing
+    EQ(look_at(LOOK_XL + 5, LOOK_Y0 + LOOK_TILE + 5), -1);
+}
+
 TEST(dress_up_roundtrip) {
     Game g = hatched();
     tap_menu(g, MENU_PLAY);
@@ -2366,6 +2422,7 @@ TEST(bedtime_edges) {
     b.input(IN_TOUCH, 184, 200);
     EQ(b.scene, SC_HOME);
     Game l = hatched();                        // time's up at bedtime: to sleep, not out with friends
+    at_time(l, 18, 0); run(l, 300);            // (on since the afternoon: the drowsy hour is hers)
     at_time(l, 19, 40); settle(l);
     l.play_ms = l.play_limit_ms(); run(l, 300);
     EQ(l.scene, SC_SLEEP); EQ(l.standing, 1);
@@ -3942,7 +3999,7 @@ int main() {
         T(minigame_joy_does_not_depend_on_the_score), T(minigame_stars_keep_coming),
         T(event_play_refused_when_tired), T(event_sleep_until_rested), T(event_sleep_woken_early),
         T(event_wash_dissolves_messes), T(messes_follow_cleanliness),
-        T(event_pet_hearts_and_rationed_happiness), T(event_info_from_the_header), T(render_band_matches_render),
+        T(event_pet_hearts_and_rationed_happiness), T(event_info_from_the_header), T(render_band_matches_render), T(bedtime_reaches_the_toys_and_the_egg), T(mirror_colours_keep_her_name),
         T(idle_life_blinks_walks_and_hit_box_follows), T(needy_unicorn_stays_put),
         T(cosmetics_pause_while_the_screen_is_dark),
         T(screen_turns_off_and_first_touch_only_wakes), T(menu_strip_takes_the_nearest_button),

@@ -51,7 +51,7 @@ Needs Homebrew `llvm` and `lld` (`brew install llvm lld`); no emscripten.
 | Oyna (play) | a toy box with four pictures and a house: stars, the music garden, the cloud and the mirror. Every mode has the house button and ends by itself (time's up, or 12 s with nobody playing) |
 | Music garden | three singing flowers (C, E, G). Tap up to six; after a short pause she sings your tune back as one melody, with notes floating up |
 | Cloud | tilt the toy (or the emulator's slider / a phone) to steer her cloud under six falling feathers for 15 s; touching the left/right third works too |
-| Mirror | try on a bow, flower or tiara; it follows her head through every pose and is saved |
+| Mirror | try on a bow, flower or tiara; it follows her head through every pose and is saved. Beside her, the four eggs' unicorns: a touch puts on that one's colours (Gece's wings included) and keeps her own name; her own face brings her own colours back |
 | Stars, or shake the toy | **Yıldız yakala** (the house button goes home early): 15 s of popping big rising stars (touch, PWR on the selected star, or a shake), then she jumps after a ball and the stars are counted. Happiness +30% whatever the score (stars are for fun, not a grade); energy −10%, a bit hungrier and dirtier; refuses below 15% energy |
 | Uyut (sleep) | lies down, the screen turns to night colours and a folded patchwork quilt waits: the first touch (or shake, or PWR) pulls it over her up to her chin, otherwise she tucks herself in after 4 s. While anyone is looking she dreams, a little animated cloud every 8 s: the first dream is something she did that day (her snack, bath bubbles, stars, songs, the cloud ride, her bow or tiara, hearts, the butterfly), the others anything from 14 dreams (a rainbow, a friend, the ball, the moon, the egg she came from, her garden...), never the same twice in a night. Energy refills in ~2 h; she wakes by herself, or on the next touch or shake |
 | Yıka (wash) | bubbles rise, the rainbow messes on the floor dissolve, a sparkle at the end: clean 100%, happiness +3%. Three foam puffs can be popped by touch for 5 s (time enough for a five-year-old); pop all three for a bubble crown (the wash ends the same either way) |
@@ -328,7 +328,11 @@ make -C test record        # scripted play-through from the real core -> design/
 Her save lives in NVS (the `unicorn` namespace), which `pio run -d fw -t upload` leaves alone: a
 new firmware finds her as she was, with every day together, album page, birthday and trick. Older
 saves are migrated forward (v1 to v8). A save the firmware cannot read (a newer firmware's, or a
-bad write) is copied to `save_bad` before a new egg could overwrite it. A running clock is kept
+bad write) is copied to `save_bad` before a new egg could overwrite it. Every save also goes to a
+second copy, `/save.bin` in the LittleFS partition (written to a temporary file, read back, then
+renamed): if the NVS save is gone or unreadable at boot (the Arduino core erases the whole NVS
+partition when it cannot initialise it; and a board once started a new egg at a boot that did not
+find the NVS save, with no `save_bad` written), she comes back from that copy. On the bench, `savecopy` shows it and `dropsave` tests it. A running clock is kept
 too: a new build only resets it from its build time if the clock is behind that or had stopped.
 Things that do wipe her: "Erase Flash" in an IDE, `pio run -t erase`, or changing the partition
 table or the NVS names.

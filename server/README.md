@@ -23,6 +23,7 @@ What is stored, and how to delete it:
 |---|---|---|
 | Journal: transcripts + recordings | `journal_dir` (default `~/Documents/<name> günlüğü/`) | "Sil" on the Günlük tab, or delete the files |
 | TV samples + labels | `tv_dir` (default `~/Documents/unicorn-tv-samples/`) | delete the folder |
+| Only if `"keep_answers": N` is set in `personal.json` (off by default): the last N answers as heard, WAV + transcript, to hear what a misheard answer was | `~/Library/Application Support/unicorn-listener/answers/` (mode 700) | set it to 0 and delete the folder |
 | Settings, toy status, last 5 weeks of answers/stars | `~/Library/Application Support/unicorn-listener/state.json` | delete the file |
 | Whisper + YAMNet models, Python venv | `~/Library/Application Support/unicorn-listener/` | delete the folder |
 | Token, PIN, the child's name, paths | `~/.config/unicorn-pet/personal.json` (mode 600) | edit the file |

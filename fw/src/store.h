@@ -16,6 +16,13 @@ bool store_pack(int which, Pack* out);    // false: absent, damaged, or still lo
 bool store_conf(ListenerConf* out);       // false: no config.json (no listener)
 const char* store_where();                // "SD", "LittleFS" or "-" (serial log)
 
+// A second copy of the save in the internal LittleFS (main loop only), outside the NVS partition that the
+// Arduino core erases whole when it cannot initialise it, and that a lost key empties: written to a temporary
+// file then renamed over the old one, so a power cut leaves the old copy or the new one, never half of one.
+bool store_save_put(const uint8_t* p, uint32_t n);
+uint32_t store_save_get(uint8_t* buf, uint32_t cap);   // 0: no copy
+void store_save_remove();
+
 // Journal (the net task only): at most JOURNAL_MAX_BYTES, nothing older than 7 days.
 enum { JOURNAL_MAX_BYTES = 512 * 1024, JOURNAL_DAYS = 7 };
 bool journal_add(const uint8_t* wav, uint32_t len, int question, uint32_t local_s);

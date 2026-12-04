@@ -7,8 +7,9 @@ enum { VAD_FRAME_MS = 20, VAD_MIN_RMS = 400,   // about -38 dBFS: quieter than t
 enum VadStep { VAD_WAIT, VAD_START, VAD_ON, VAD_END };
 struct Vad { int thr, above, quiet_ms, waited; bool speech; };
 
-// The room, from the VAD_ROOM_FRAMES taken before the child is told she may speak (never from her answer):
-// their middle value, so neither the speaker's fading tail nor a frame of the ADC settling decides it.
+// The room, from the VAD_ROOM_FRAMES right after her question: their quietest frame. A child who answers at
+// once speaks into these frames (the median then measured her word and the cap made the rest of the answer
+// silence, seen on the board), and a word rarely fills all five; a settling zero only lowers it to VAD_MIN_RMS.
 // Speech is 3x louder than the room, at least VAD_MIN_RMS and at most VAD_MAX_THR (shortcut: a fixed cap,
 // retune it from recordings on the board if a loud room starts every recording at once).
 inline Vad vad_begin(const int* room) {
@@ -18,7 +19,7 @@ inline Vad vad_begin(const int* room) {
         for (; j > 0 && r[j - 1] > room[i]; j--) r[j] = r[j - 1];
         r[j] = room[i];
     }
-    int floor = r[VAD_ROOM_FRAMES / 2];
+    int floor = r[0];
     int thr = floor * 3 < VAD_MIN_RMS ? VAD_MIN_RMS : floor * 3 > VAD_MAX_THR ? VAD_MAX_THR : floor * 3;
     Vad v = {thr, 0, 0, 0, false};
     return v;

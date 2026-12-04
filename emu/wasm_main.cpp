@@ -116,7 +116,7 @@ API(up_q_key) const char* up_q_key(int q) { return q >= 0 && q < Q_COUNT ? Q_KEY
 API(up_q_count) int up_q_count() { return Q_COUNT; }
 API(up_r_stage) int up_r_stage() { return G.r_stage; }
 API(up_r_q) int up_r_q() { return G.r_q; }
-API(up_r_ans) int up_r_ans(int q) { return q >= 0 && q < Q_COUNT ? G.s.r_ans[q] : 0; }
+API(up_r_ans) int up_r_ans(int q) { return q >= 0 && q < Q_COUNT ? G.ans(q) : 0; }   // (r_ans has 12 slots)
 API(up_stars_today) int up_stars_today() { return G.stars_today(); }
 API(up_link) int up_link(int sample_waiting) { return G.link(sample_waiting != 0); }
 API(up_tv_day) int up_tv_day() { return G.s.tv_day; }

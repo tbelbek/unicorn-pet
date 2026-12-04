@@ -155,7 +155,9 @@ static void check(u32 dt) {
     u64 in = S.now - S.scene_at, quiet = S.now - from;
     u64 lim = 0, lim_quiet = 0;
     switch (g.scene) {
-    case SC_EGG: lim = EGG_HATCH_MS; break;
+    case SC_EGG:                           // the egg's own age, not the scene's: it does not age in the night
+        if (g.s.egg_ms > EGG_HATCH_MS + dt + SLACK) fail("the egg outlived its hatching time");
+        break;
     case SC_HATCH: lim = HATCH_MS; break;
     case SC_EAT: lim = ACTION_MS; break;
     case SC_WASH: lim = WASH_MS; break;

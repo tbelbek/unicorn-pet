@@ -58,6 +58,13 @@ enum Scene { SC_EGG, SC_HATCH, SC_HOME, SC_EAT, SC_PLAY, SC_WASH, SC_SLEEP, SC_I
              SC_LOUNGE,                                              // plugged in: on the sun lounger
              SC_ASK,                                                 // a routine question: a picture, then listening
              SC_MARBLE, SC_BALLOON };                                // two more tilt games in the toy box
+// The mirror's colour tiles: one per egg's unicorn, two either side of her (left column first, top to bottom).
+enum { LOOK_TILE = 60, LOOK_Y0 = 130, LOOK_DY = 100, LOOK_XL = 4, LOOK_XR = SCREEN_W - 4 - LOOK_TILE };
+inline int look_at(int x, int y) {         // the tile under a touch, or -1
+    int col = x >= LOOK_XL && x < LOOK_XL + LOOK_TILE ? 0 : x >= LOOK_XR && x < LOOK_XR + LOOK_TILE ? 1 : -1;
+    int row = y >= LOOK_Y0 && (y - LOOK_Y0) % LOOK_DY < LOOK_TILE ? (y - LOOK_Y0) / LOOK_DY : -1;
+    return col < 0 || row < 0 || row > 1 ? -1 : col * 2 + row;
+}
 inline bool tilt_game(int sc) { return sc == SC_CLOUD || sc == SC_MARBLE || sc == SC_BALLOON; }   // fed by set_tilt()
 enum Toy { TOY_STARS, TOY_MUSIC, TOY_DRESS, TOY_CLOUD, TOY_MARBLE, TOY_BALLOON, TOY_HOME, TOY_COUNT };   // the tilt games share a row
 enum Accessory { ACC_NONE, ACC_BOW, ACC_FLOWER, ACC_TIARA, ACC_COUNT };
@@ -229,7 +236,8 @@ struct Save {
     u16 suggest_day;          //      local day of the last suggestion (one a day at most)
     u16 chat_days[2];         //      local days of the last two "how are you"s, newest first
     u8 away_act;              //      what she went off to do (Activity): her break shows it
-    u8 spare10[3];
+    u8 look;                  //      her colours, picked in the mirror: 0 her own, else another egg's character + 1
+    u8 spare10[2];
     u32 check;                // FNV-1a over everything above
 };
 enum { SAVE_VERSION = 10, SAVE_SIZE = sizeof(Save), SAVE_V1_SIZE = 24, SAVE_V2_SIZE = 28, SAVE_V3_SIZE = 32,
@@ -440,6 +448,7 @@ struct Game {
     int album() const;                           // pictures in the open book (12 per book)
     int garden(int pot) const;                   // the open book's garden: 0 seed .. 4 bloom, per pot
     int stage() const;                           // Stage, from the care days
+    int look() const { return s.look ? s.look - 1 : s.character; }   // whose colours she wears (the name stays hers)
     int years() const;                           // birthdays she has had (0 = unknown or none yet)
     int tricks() const;                          // tricks learned so far: 0..TRICKS
     bool quiet() const { return volume() == VOL_OFF || bedtime() != BED_NONE; }   // no sound: off, or bedtime

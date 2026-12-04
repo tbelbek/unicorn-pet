@@ -352,6 +352,7 @@ class Server(unittest.TestCase):
         cfg = json.loads(L.PERSONAL.read_text())
         cls.token, cls.pin = cfg["token"], cfg["parent_pin"]
         os.environ["UNICORN_STATE"] = str(d / "state.json")
+        os.environ["UNICORN_ANSWERS"] = str(d / "answers")   # never the Mac's real folder
         L.Handler.log_message = lambda *a: None
         cls.srv = L.serve(L.load_config(), FakeWhisper(), 0)
         threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
@@ -480,6 +481,24 @@ class Server(unittest.TestCase):
             c.sendall(f"POST /v1/answer HTTP/1.1\r\nX-Token: {self.token}\r\nContent-Length: 2000000\r\n\r\n".encode())
             self.assertIn(b" 413 ", c.recv(200))
         self.assertEqual(self.call("/v1/answer", speech, token=False, X_Question="TEETH_AM", X_Kind="yesno")[0], 401)
+
+    def test_keep_answers(self):
+        speech = wav_bytes(tone(0.8, -25, 1, 4))
+        d = L.Handler.cfg["answers"]
+        L.Handler.cfg["keep_answers"] = 0      # off by default: nothing is kept
+        self.call("/v1/answer", speech, X_Question="TEETH_AM", X_Kind="yesno", X_Recorded_At="2026-11-13T07:00:00+01:00")
+        self.assertFalse(d.exists() and any(d.iterdir()))
+        L.Handler.cfg["keep_answers"] = 2
+        for m in range(3):
+            st, res = self.call("/v1/answer", speech, X_Question="TEETH_AM", X_Kind="yesno",
+                                X_Recorded_At=f"2026-11-13T07:0{m + 1}:00+01:00")
+            self.assertEqual(st, 200)
+        wavs = sorted(p.name for p in d.glob("*.wav"))
+        self.assertEqual(wavs, ["2026-11-13_070200_TEETH_AM_yes.wav", "2026-11-13_070300_TEETH_AM_yes.wav"])
+        self.assertEqual((d / "2026-11-13_070300_TEETH_AM_yes.txt").read_text(), "Evet fırçaladım")
+        self.assertEqual(len(list(d.glob("*.txt"))), 2)
+        self.assertEqual(d.stat().st_mode & 0o777, 0o700)
+        L.Handler.cfg["keep_answers"] = 0
 
     def test_journal(self):
         speech = wav_bytes(tone(0.8, -25, 1, 4))

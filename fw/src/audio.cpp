@@ -163,11 +163,14 @@ static void record(int kind) {
     int16_t frame[FRAME];
     i2s_channel_enable(i2s.rxChan());      // the microphone's half of I2S only while listening
     for (int k = 0; k < SETTLE_FRAMES && !cancelled; k++) mic_frame(frame);   // the ADC settling: thrown away
-    int room[VAD_ROOM_FRAMES];             // 100 ms: the ADC settles, the speaker's tail fades, and the room's
-    for (int k = 0; k < VAD_ROOM_FRAMES; k++) room[k] = mic_frame(frame);   // level, before she may answer
+    // 100 ms of the room, straight after her question. Kept as the first frames of the recording (the ring
+    // before speech, the start of a TV sample): a child who answers at once speaks into them, and throwing them
+    // away cut the start of her "evet" (Whisper then heard "tı tı tı", or nothing at all: seen on the board).
+    int room[VAD_ROOM_FRAMES];
+    for (int k = 0; k < VAD_ROOM_FRAMES; k++) room[k] = mic_frame(kind == up::LK_LEVEL ? frame : pcm + k * FRAME);
     if (kind <= up::LK_OPEN) started = true;   // the ear shows for her question's own recording only
     Heard h = {kind, false, -90, 0, rec, 44};
-    uint32_t n = 0;
+    uint32_t n = kind == up::LK_LEVEL ? 0 : VAD_ROOM_FRAMES * FRAME;
     if (kind == up::LK_LEVEL) {            // about a second: the level, and how much of it was loud
         float sum = 0;
         int loud = 0;
@@ -179,10 +182,12 @@ static void record(int kind) {
         h.db = db_of(sqrtf(sum / 50));
         h.loud_pct = loud * 2;
     } else if (kind == up::LK_TV) {        // five seconds, as they are
-        for (int k = 0; k < 250 && !cancelled; k++) { mic_frame(pcm + n); n += FRAME; }
+        for (int k = VAD_ROOM_FRAMES; k < 250 && !cancelled; k++) { mic_frame(pcm + n); n += FRAME; }
         h.speech = true;
     } else {                               // her question's answer: wait for speech, stop after a pause
         Vad v = vad_begin(room);           // from the first frame on, her answer counts as speech
+        for (int k = 0; k < VAD_ROOM_FRAMES && !h.speech; k++)   // already answering in the room frames: they
+            h.speech = vad_step(v, room[k]) == VAD_START;         // stay, in order, as the start (n < PREROLL)
         while (!cancelled) {
             int16_t* at = h.speech ? pcm + n : pcm + (n % PREROLL);   // before speech: a 300 ms ring
             int step = vad_step(v, mic_frame(at));

@@ -345,8 +345,7 @@ static bool do_answer(Job& j) {
 
 static void drop_link() {                  // under `talk`: the clock task may be mid-request (an mDNS query) on it
     xSemaphoreTake(talk, portMAX_DELAY);
-    MDNS.end();
-    wifi_leave();
+    wifi_leave();                          // (ends mDNS too when it was the radio's last user)
     held = false;
     ip = IPAddress(0, 0, 0, 0);
     xSemaphoreGive(talk);

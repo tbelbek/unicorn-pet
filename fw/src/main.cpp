@@ -7,6 +7,7 @@
 #include <Arduino.h>
 #include <Wire.h>
 #include <Preferences.h>
+#include <mbedtls/base64.h>
 #include <esp_sleep.h>
 #include <esp_timer.h>
 #include <soc/usb_serial_jtag_struct.h>
@@ -414,11 +415,21 @@ static void batlog_poll(bool plugged, uint32_t now) {
 
 static bool keep_old_save;                    // an unreadable save could not be backed up: leave it alone
 
-static void save_game() {
-    if (keep_old_save) return;
+static bool save_game() {                     // true: the NVS copy took it
+    if (keep_old_save) return false;
     uint8_t buf[up::SAVE_SIZE];
     game.save(buf);
-    prefs.putBytes("save", buf, sizeof buf);
+    store_save_put(buf, sizeof buf);          // the copy outside NVS (see store.h)
+    return prefs.putBytes("save", buf, sizeof buf) == sizeof buf;
+}
+
+// The LittleFS copy, when the NVS one is gone or unreadable: true if it brought her back.
+static bool restore_mirror() {
+    uint8_t buf[up::SAVE_SIZE * 2];
+    uint32_t n = store_save_get(buf, sizeof buf);
+    if (!n || !game.load(buf, n)) return false;
+    Serial.println("save restored from the LittleFS copy");
+    return true;
 }
 
 // A save an older firmware could not read waits in "save_bad" (an update rolled back, then the older one
@@ -432,8 +443,7 @@ static bool restore_bad_save(bool have_save) {
     bool better = ok && (!have_save || t->s.age_s > game.s.age_s);
     if (better && game.load(bad, m)) {
         Serial.println("save restored from save_bad (written by a newer firmware)");
-        save_game();
-        prefs.remove("save_bad");
+        if (save_game()) prefs.remove("save_bad");   // kept until its replacement is really written
     } else if (ok) prefs.remove("save_bad");   // readable but an older life: nothing to bring back
     delete t;
     free(bad);
@@ -442,11 +452,14 @@ static bool restore_bad_save(bool have_save) {
 
 static void load_game() {
     size_t len = prefs.getBytesLength("save");
-    if (!len) { if (!restore_bad_save(false)) Serial.println("no save: new egg"); return; }
+    if (!len) {                               // the NVS copy is gone: the other one brings her back
+        if (restore_mirror()) { restore_bad_save(true); save_game(); }   // (a longer life in save_bad wins)
+        else if (!restore_bad_save(false)) Serial.println("no save: new egg");
+        return;
+    }
     uint8_t* buf = (uint8_t*)malloc(len);     // any size: a newer firmware's save may be longer
     size_t n = buf ? prefs.getBytes("save", buf, len) : 0;
     if (n && game.load(buf, n)) { Serial.println("save loaded"); free(buf); restore_bad_save(true); return; }
-    Serial.println("unreadable save: new egg");
     // Keep it (a newer firmware's, or a bad write) instead of overwriting it with the new egg: a
     // later firmware can still read it back from "save_bad". If it cannot be kept, never overwrite.
     bool kept = false;
@@ -460,6 +473,10 @@ static void load_game() {
     }
     if (!kept) keep_old_save = true;          // a second unreadable save, or no room: never overwrite it
     free(buf);
+    // unreadable here, but the LittleFS copy is good: she plays on with it (and it is saved over the bad one
+    // only if that one is safely kept in save_bad; else keep_old_save leaves both alone)
+    if (restore_mirror()) { restore_bad_save(true); save_game(); }
+    else Serial.println("unreadable save: new egg");
 }
 
 // ---- power ---------------------------------------------------------------------------------
@@ -628,7 +645,9 @@ void setup() {
 //   ask Q (her routine question Q now, as if due) | gain 0-7 | slot 0/1 | wipe (a new egg, restarts) |
 //   naptest S (S seconds as if on the battery: USB drops until it ends) | naps (what the naps did: slept %, wake
 //   causes, what kept it awake, µs per loop section) | rails (AXP2101 outputs, expander) | codec (ES8311 registers
-//   that differ from boot) | batlog (the battery log: minutes, mV, %, % of it dark)
+//   that differ from boot) | batlog (the battery log: minutes, mV, %, % of it dark) | savecopy (the save's LittleFS
+//   copy) | dropsave (the NVS save goes, then a restart: the copy must bring her back) | loadsave B64 (a save
+//   becomes hers; the one she had is kept in save_prev)
 // Physical access only: nothing secret is printed (no token, no WiFi password).
 static int diag_mic = -1;                     // a bench recording is under way: its result comes here
 static uint32_t diag_boot_until;              // "boot MS": BOOT held down from the bench
@@ -656,7 +675,7 @@ static void b64_dump(const uint8_t* p, uint32_t n) {
 }
 
 static void diag_poll() {
-    static char cmd[64];
+    static char cmd[400];                     // (loadsave carries a whole save in base64)
     static int n;
     while (Serial.available()) {
         int c = Serial.read();
@@ -715,8 +734,40 @@ static void diag_poll() {
         } else if (sscanf(cmd, "play %d %d %d", &a, &b, &d) >= 1) {
             audio_play(a, b, game.s.lang, d);
             Serial.printf("OK play %d %d %d\n", a, b, d);
+        } else if (!strcmp(cmd, "savecopy")) {   // the save's LittleFS copy: there, readable, how old a life
+            uint8_t buf[up::SAVE_SIZE * 2];
+            uint32_t n = store_save_get(buf, sizeof buf);
+            up::Game* t = new up::Game();
+            t->init(1);
+            bool ok = n && t->load(buf, n);
+            Serial.printf("SAVECOPY len=%lu ok=%d age=%lu char=%u nvs=%u\n", (unsigned long)n, ok,
+                          ok ? (unsigned long)t->s.age_s : 0ul, ok ? t->s.character : 0, (unsigned)prefs.getBytesLength("save"));
+            delete t;
+        } else if (!strncmp(cmd, "loadsave ", 9)) {   // bench: a save (base64) becomes hers now; the one she had
+            uint8_t in[up::SAVE_SIZE * 2];            // waits in "save_prev" (taken back the same way)
+            size_t m = 0;
+            up::Game* t = new up::Game();
+            t->init(1);
+            bool ok = !mbedtls_base64_decode(in, sizeof in, &m, (const uint8_t*)cmd + 9, strlen(cmd + 9)) && t->load(in, m);
+            delete t;
+            if (ok) {
+                uint8_t cur[up::SAVE_SIZE];
+                game.save(cur);
+                ok = prefs.putBytes("save_prev", cur, sizeof cur) == sizeof cur;
+            }
+            if (ok) { keep_old_save = false; ok = game.load(in, m) && save_game(); }
+            Serial.printf("%s loadsave %u\n", ok ? "OK" : "ERR", (unsigned)m);
+        } else if (!strcmp(cmd, "dropsave")) {   // bench: the NVS copy only goes (the LittleFS one must bring her back)
+            keep_old_save = true;                 // nothing writes it back before the restart
+            prefs.remove("save");
+            Serial.println("OK dropsave");
+            Serial.flush();
+            delay(100);
+            ESP.restart();
         } else if (!strcmp(cmd, "wipe")) {     // a new egg: the save goes (bench only), then a restart
             prefs.remove("save");
+            prefs.remove("save_bad");             // (else the next boot brings that one back)
+            store_save_remove();
             keep_old_save = true;                 // nothing writes it back before the restart
             Serial.println("OK wipe");
             Serial.flush();

@@ -614,7 +614,7 @@ static void battery_icon(const Game& g, int x0, int y0) {
 // button (from x 288) in the toy modes.
 static void header(const Game& g, const char* sub, bool house = false) {
     int w = house ? 2 * (288 - SCREEN_W / 2) - 8 : 2 * (298 - SCREEN_W / 2) - 4;
-    text_fit(T(S_NAME_0 + g.s.character), SCREEN_W / 2, 38, 3, PAL[UP_ACCENT[g.s.character]], w);
+    text_fit(T(S_NAME_0 + g.s.character), SCREEN_W / 2, 38, 3, PAL[UP_ACCENT[g.look()]], w);
     text_fit(sub, SCREEN_W / 2, 68, 2, DIM, house ? w : SCREEN_W - 24);
 }
 
@@ -629,7 +629,7 @@ static void menu(const Game& g) {
     for (int i = 0; i < MENU_COUNT; i++) {
         int cx = MENU_STEP / 2 + i * MENU_STEP, scale = 5, dy = 0;
         if (i == g.menu)
-            rrect(cx - 42, MENU_Y0, cx + 42, MENU_Y1, 14, SEL, PAL[UP_ACCENT[g.s.character]], 2);
+            rrect(cx - 42, MENU_Y0, cx + 42, MENU_Y1, 14, SEL, PAL[UP_ACCENT[g.look()]], 2);
         if (i == g.press_item && (int)(g.press_end - t) > 0) {      // dip, then pop past and settle
             int left = (int)(g.press_end - t);
             scale = left > PRESS_MS * 2 / 3 ? 4 : left > PRESS_MS / 3 ? 6 : 5;
@@ -713,7 +713,7 @@ static int head_dy;                        // a nod: her head drawn this many sp
 
 static void unicorn_side(const Game& g, int state, bool night, int frame, int dy) {
     const int sz = UP_SIDE_W * UP_SIDE_H;
-    const u8* spr = UP_SIDE + ((g.s.character * UP_SIDE_STATES + state) * 2 + frame) * sz;
+    const u8* spr = UP_SIDE + ((g.look() * UP_SIDE_STATES + state) * 2 + frame) * sz;
     int sx = SC + squash_now, sy = SC - squash_now;
     bool flip = g.facing * turn < 0;
     int x0 = side_x(g) - (sx - SC) * UP_SIDE_W / 2, top = side_y(g) + UP_SIDE_FEET * SC + dy - UP_SIDE_FEET * sy;
@@ -749,7 +749,7 @@ static int squash_for(u32 p, u32 len) {
 
 static void unicorn_front(const Game& g, int mood, int y, int scale = 5) {
     const int sz = UP_FRONT_W * UP_FRONT_H;
-    const u8* spr = UP_FRONT + ((g.s.character * UP_MOODS + mood) * 2 + g.frame) * sz;
+    const u8* spr = UP_FRONT + ((g.look() * UP_MOODS + mood) * 2 + g.frame) * sz;
     blit(spr, UP_FRONT_W, UP_FRONT_H, scale, (SCREEN_W - UP_FRONT_W * scale) / 2,
          y + (UP_FRONT_H * (5 - scale)) / 2, PAL);
 }
@@ -1026,7 +1026,7 @@ static const char* const BALLOON[16] = {   // her hot-air balloon: gores in her 
     ".....bbb.....",
 };
 static void balloon(const Game& g, int cx, int top, int s) {
-    const u16 acc = PAL[UP_ACCENT[g.s.character]];
+    const u16 acc = PAL[UP_ACCENT[g.look()]];
     const u16 cols[5] = {acc, (u16)((acc >> 1) & 0x7BEF), DIM, rgb(0xC8, 0x8A, 0x4A), rgb(0x8B, 0x5A, 0x3C)};
     art(BALLOON, 16, "awrbd", cols, cx - 13 * s / 2, top, s);
 }
@@ -1037,7 +1037,7 @@ static void scene_toys(const Game& g) {
     header(g, T(S_TOYS), true);
     for (int i = 0; i < TOY_COUNT; i++) {
         int cx = i == TOY_HOME ? SCREEN_W / 2 : 68 + (i % 3) * 116, cy = 148 + (i / 3) * 116;
-        rrect(cx - 52, cy - 52, cx + 52, cy + 52, 18, SEL, i == g.sel ? PAL[UP_ACCENT[g.s.character]] : TRACK, 3);
+        rrect(cx - 52, cy - 52, cx + 52, cy + 52, 18, SEL, i == g.sel ? PAL[UP_ACCENT[g.look()]] : TRACK, 3);
         int scale = 6;
         if (i == g.press_item && (int)(g.press_end - (g.clock_ms + g.acc_ms)) > 0) scale = 7;
         int bob = (i == g.sel && !g.calm()) ? wave(now(g), 1200, 3) : 0;
@@ -1199,9 +1199,16 @@ static void scene_dress(const Game& g) {
     acc_draw = g.preview;
     unicorn_side(g, happy ? M_HAPPY : M_IDLE, false, 0, 0);
     acc_draw = -1;
+    for (int i = 0; i < UP_CHARS; i++) {   // her colours: each egg's unicorn, her face in it
+        int x0 = i < 2 ? LOOK_XL : LOOK_XR, y0 = LOOK_Y0 + (i % 2) * LOOK_DY;
+        bool on = i == g.look();
+        rrect(x0, y0, x0 + LOOK_TILE, y0 + LOOK_TILE, 12, SEL, on ? PAL[UP_ACCENT[i]] : TRACK, on ? 3 : 2);
+        blit(UP_FRONT + ((i * UP_MOODS + M_HAPPY) * 2) * UP_FRONT_W * UP_FRONT_H, UP_FRONT_W, UP_FRONT_H, 1,
+             x0 + (LOOK_TILE - UP_FRONT_W) / 2, y0 + (LOOK_TILE - UP_FRONT_H) / 2, PAL);
+    }
     for (int i = 0; i < ACC_COUNT; i++) {
         int x0 = 16 + i * 86;               // 4 x 78 + 3 x 8 = 336: centred, 16 px each side
-        u16 line = i == g.s.accessory ? PAL[UP_ACCENT[g.s.character]] : i == g.preview ? LILAC : TRACK;
+        u16 line = i == g.s.accessory ? PAL[UP_ACCENT[g.look()]] : i == g.preview ? LILAC : TRACK;
         rrect(x0, 352, x0 + 78, 430, 14, SEL, line, 3);
         if (icons[i] < 0) {                // "nothing": a ring with a slash, on the icons' 5 px grid
             static const char* const NONE[9] = {"..lllll..", ".l.....l.", "l.....l.l", "l....l..l", "l...l...l",
@@ -1539,7 +1546,7 @@ static void dream_scene(const Game& g, int d, int cx, int cy, u32 t) {
         sparkle(cx + 40 - (int)(t / 30 % 80), cy - 24, 2, INK);
         break;
     case D_FRIEND: {                       // a friend from the other eggs, smiling
-        int fc = (g.s.character + 1 + g.dreams[0] % 3) % UP_CHARS;
+        int fc = (g.look() + 1 + g.dreams[0] % 3) % UP_CHARS;
         const int sz = UP_FRONT_W * UP_FRONT_H;
         blit(UP_FRONT + ((fc * UP_MOODS + M_HAPPY) * 2 + (t / 600) % 2) * sz, UP_FRONT_W, UP_FRONT_H, 1,
              cx - UP_FRONT_W / 2, cy - UP_FRONT_H / 2 + wave(t, 1000, 2), PAL);
@@ -1618,7 +1625,7 @@ static void scene_sleep(const Game& g) {
 // SC_LOUNGE: plugged in, she lies on a striped sun lounger: sunglasses by day, a sleep mask at night.
 static void lounger(const Game& g, int sx, int sy) {
     // on her own pixel grid: striped canvas, a stepped backrest at her head end, a wooden frame
-    u16 cols[5] = {PAL[UP_ACCENT[g.s.character]], rgb(0xF4, 0xEE, 0xFF), rgb(0xC9, 0xBE, 0xFF),
+    u16 cols[5] = {PAL[UP_ACCENT[g.look()]], rgb(0xF4, 0xEE, 0xFF), rgb(0xC9, 0xBE, 0xFF),
                    rgb(0xB0, 0x78, 0x50), rgb(0x8B, 0x5A, 0x3C)};
     art(LOUNGER, 32, "awsbd", cols, sx - SC - (g.facing < 0 ? 5 * SC : 0), sy + 43 * SC - 28 * SC, SC, g.facing < 0);
 }
@@ -1661,14 +1668,14 @@ static void scene_feed(const Game& g) {
     fill(SCREEN_W / 2 - 100, 96, SCREEN_W / 2 - 100 + 200 * left / FEED_PICK_MS, 100, TRACK);
     for (int i = 0; i < TREAT_COUNT; i++) {
         int cx = SCREEN_W / 6 + i * SCREEN_W / 3, bob = g.calm() ? 0 : wave(now(g) + i * 400, 1600, 4);
-        if (i == g.sel) rrect(cx - 54, 116, cx + 54, 290, 18, SEL, PAL[UP_ACCENT[g.s.character]], 3);
+        if (i == g.sel) rrect(cx - 54, 116, cx + 54, 290, 18, SEL, PAL[UP_ACCENT[g.look()]], 3);
         int scale = 8;
         if (i == g.press_item && (int)(g.press_end - (g.clock_ms + g.acc_ms)) > 0) scale = 9;
         icon(treats[i], scale, cx - UP_ICON_W * scale / 2, 203 - UP_ICON_H * scale / 2 + bob);
     }
     // she looks at the food (front face, small)
     const int sz = UP_FRONT_W * UP_FRONT_H;
-    blit(UP_FRONT + ((g.s.character * UP_MOODS + M_HAPPY) * 2 + g.frame) * sz, UP_FRONT_W, UP_FRONT_H, 3,
+    blit(UP_FRONT + ((g.look() * UP_MOODS + M_HAPPY) * 2 + g.frame) * sz, UP_FRONT_W, UP_FRONT_H, 3,
          (SCREEN_W - UP_FRONT_W * 3) / 2, 296, PAL);
     if (g.scene_ms > 3000) hand_hint(g, SCREEN_W / 6 + g.sel * SCREEN_W / 3 + 30, 250);   // "pick one"
 }
@@ -2111,7 +2118,7 @@ static void scene_ask(const Game& g) {
     if (g.phase() != PH_DAY) stars();
     u32 t = now(g);
     int q = g.r_q;
-    rrect(56, 24, SCREEN_W - 56, 264, 24, SEL, PAL[UP_ACCENT[g.s.character]], 4);
+    rrect(56, 24, SCREEN_W - 56, 264, 24, SEL, PAL[UP_ACCENT[g.look()]], 4);
     q_picture(q, SCREEN_W / 2, 144, 11);
     icon(g.phase() == PH_DAY ? IC_STAR : IC_MOON, 3, SCREEN_W - 56 - 40, 36);   // a day or an evening question
     switch (g.r_stage) {
@@ -2277,7 +2284,7 @@ static void walker(const Game& g, const char* sub, const char* says) {
     if (yes) act_yes(g, t, dy);
     head_dy = 0;
     if (!yes && g.scene == SC_LEAVE) {        // a friend comes to pick her up (drawn smaller: further back)
-        int fc = (g.s.character + 1) % UP_CHARS, arrive = 1200 + FRIEND_MS;
+        int fc = (g.look() + 1) % UP_CHARS, arrive = 1200 + FRIEND_MS;
         int fx;
         if (t < 1200) fx = SCREEN_W + 10;
         else if (t < arrive) {             // ease-out walk in from the right
@@ -2310,7 +2317,7 @@ static void playmate(const Game& g, int ch, int state, int frame, int x, int fee
     if (hdx | hdy | tdx) rig(spr, s, x, top, pal, flip, hdx, hdy, tdx);
     else blit(spr, UP_SIDE_W, UP_SIDE_H, s, x, top, pal, flip);
     int acc = g.s.accessory;
-    if (ch != g.s.character || acc <= ACC_NONE || acc >= ACC_COUNT) return;
+    if (ch != g.look() || acc <= ACC_NONE || acc >= ACC_COUNT) return;
     int ax = UP_HEAD[state][frame][0] + hdx, ay = UP_HEAD[state][frame][1] + hdy, s4 = s * 2 / 3;
     if (flip) ax = UP_SIDE_W - 1 - ax;
     blit2(UP_ICONS + (IC_BOW + acc - 1) * UP_ICON_W * UP_ICON_H, UP_ICON_W, UP_ICON_H, s4, s4,
@@ -2661,12 +2668,12 @@ static void act_away(const Game& g, int me, u32 t, int gy, bool night) {
 
 static void scene_away(const Game& g) {
     bool night = g.phase() == PH_NIGHT;
-    int me = g.s.character, pick = night ? AWAY_PICKS : g.away_pick % AWAY_PICKS;
+    int me = g.look(), pick = night ? AWAY_PICKS : g.away_pick % AWAY_PICKS;
     // the friends take turns at the front: never her own character
     int f1 = (me + 1 + pick % 3) % UP_CHARS, f2 = (me + 1 + (pick + 1) % 3) % UP_CHARS;
     u32 t = now(g);
     int gy = 346 + burn_y(g);
-    text(T(S_NAME_0 + me), SCREEN_W / 2, 26, 2, PAL[UP_ACCENT[me]]);
+    text(T(S_NAME_0 + g.s.character), SCREEN_W / 2, 26, 2, PAL[UP_ACCENT[me]]);   // her name, in her colours
     if (!g.s.away_act) text(T(S_OUT_PLAYING), SCREEN_W / 2, 48, 1, DIM);
     backdrop(g);                           // the day sun, the low evening sun, or the night sky
     ground(g, night);
@@ -2700,7 +2707,7 @@ static void scene_game(const Game& g) {
     text(line, cx - 12, 64, 3, INK, 0);
     // a small unicorn cheering at the bottom, behind the stars so they always stay tappable
     const int sz = UP_SIDE_W * UP_SIDE_H;
-    const u8* spr = UP_SIDE + ((g.s.character * UP_SIDE_STATES + ST_HOP) * 2 + g.frame) * sz;
+    const u8* spr = UP_SIDE + ((g.look() * UP_SIDE_STATES + ST_HOP) * 2 + g.frame) * sz;
     blit(spr, UP_SIDE_W, UP_SIDE_H, 3, SCREEN_W / 2 - UP_SIDE_W * 3 / 2,
          SCREEN_H - UP_SIDE_H * 3 - 4 + (g.calm() ? 0 : arc(now(g) % 600, 600, 18)), PAL);
     for (int i = 0; i < GAME_TARGETS; i++) {
@@ -2756,7 +2763,7 @@ static void scene_egg(const Game& g) {
 }
 
 static void scene_hatch(const Game& g) {
-    text(T(S_NAME_0 + g.s.character), SCREEN_W / 2, 52, 2, PAL[UP_ACCENT[g.s.character]]);
+    text(T(S_NAME_0 + g.s.character), SCREEN_W / 2, 52, 2, PAL[UP_ACCENT[g.look()]]);
     u32 t = g.scene_ms;
     if (t < 700) {                         // the shell breaks along its crack: the cap pops off, shards fly
         int x0 = (SCREEN_W - 160) / 2, y0 = 118;
@@ -2774,7 +2781,7 @@ static void scene_hatch(const Game& g) {
             int sy = y0 + EGG_CUT[SHARD[k][0]] * 8 + SHARD[k][2] * (int)t / 40 + (int)(t * t / 6000);
             art(CHIP[k], 2, "sd", bits, sx - sx % 6, sy - sy % 6, 6, k == 0);
         }
-        text(T(S_NAME_0 + g.s.character), SCREEN_W / 2, 52, 2, PAL[UP_ACCENT[g.s.character]]);   // over the cap
+        text(T(S_NAME_0 + g.s.character), SCREEN_W / 2, 52, 2, PAL[UP_ACCENT[g.look()]]);   // over the cap
     } else {                               // and out she pops, growing in
         particles(g);                      // confetti behind her, not on her face
         int scale = t < 820 ? 3 : t < 940 ? 4 : 5;
@@ -2838,7 +2845,7 @@ static void scene_album(const Game& g) {
     text(title, 32, 30 + (text_w(title, 2) > 248 ? 4 : 0), text_w(title, 2) > 248 ? 1 : 2, YELLOW, 0);   // clear of the house
     house_button();
     int n = g.album();
-    u16 edge = g.book ? RAINBOW[g.book % 7] : PAL[UP_ACCENT[g.s.character]];
+    u16 edge = g.book ? RAINBOW[g.book % 7] : PAL[UP_ACCENT[g.look()]];
     for (int i = 0; i < ALBUM_PICS; i++) {
         int x0 = 12 + (i % 4) * 86, y0 = 82 + (i / 4) * 76;
         if (i < n) {
@@ -2874,7 +2881,7 @@ static void scene_info(const Game& g) {
     int lift = g.album_unseen && !g.calm() ? wave(now(g), 900, 3) : 0;   // something new inside
     book(36, 14 + lift, g.album_unseen ? YELLOW : TRACK);
     if (g.album_unseen && g.scene_ms > 1500) hand_hint(g, 84, 54);
-    text(T(S_NAME_0 + g.s.character), SCREEN_W / 2, 52, 2, PAL[UP_ACCENT[g.s.character]]);
+    text(T(S_NAME_0 + g.s.character), SCREEN_W / 2, 52, 2, PAL[UP_ACCENT[g.look()]]);
     battery_icon(g, SCREEN_W - 52, 54);
     unicorn_front(g, m, 72);
     static const int STARS[4] = {0, 1, 2, 4};               // grown-up stars around her portrait

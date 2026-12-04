@@ -3,6 +3,7 @@
 // home network is tried with the channel and BSSID from that scan, so the radio does not hop.
 #include <Arduino.h>
 #include <WiFi.h>
+#include <ESPmDNS.h>
 #include <WebServer.h>
 #include <DNSServer.h>
 #include <Preferences.h>
@@ -113,6 +114,9 @@ void wifi_leave() {
     xSemaphoreTake(radio_mx, portMAX_DELAY);
     if (radio_users > 0) radio_users--;
     if (!radio_users) {
+        // mDNS (started by whoever resolved a ".local" listener, the clock task too) goes with the radio: left
+        // running, it keeps the station interface that WIFI_OFF frees and a later MDNS.end() panics on it
+        MDNS.end();
         WiFi.disconnect(true);
         WiFi.mode(WIFI_OFF);               // the radio is off again until it is needed
     }

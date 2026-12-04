@@ -95,6 +95,33 @@ bool store_pack(int which, Pack* out) {
     return true;
 }
 
+// ---- the save's second copy -------------------------------------------------------------------
+
+bool store_save_put(const uint8_t* p, uint32_t n) {
+    if (!lfs_ok) return false;
+    File f = LittleFS.open("/save.tmp", "w");
+    if (!f) return false;
+    bool ok = f.write(p, n) == n;
+    f.close();                                // (buffered: a full partition shows only on the read-back)
+    uint8_t back[256];
+    f = ok && n <= sizeof back ? LittleFS.open("/save.tmp", "r") : File();
+    ok = f && f.size() == n && f.read(back, n) == n && !memcmp(back, p, n);
+    if (f) f.close();
+    return ok && LittleFS.rename("/save.tmp", "/save.bin");   // only a whole, checked copy replaces the old one
+}
+
+uint32_t store_save_get(uint8_t* buf, uint32_t cap) {
+    File f = lfs_ok ? LittleFS.open("/save.bin", "r") : File();
+    if (!f || f.size() > cap) return 0;
+    uint32_t n = f.read(buf, f.size());
+    f.close();
+    return n;
+}
+
+void store_save_remove() {
+    if (lfs_ok) LittleFS.remove("/save.bin");
+}
+
 // ---- journal ----------------------------------------------------------------------------------
 
 static fs::FS* jfs(const char** dir) {

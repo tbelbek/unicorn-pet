@@ -71,6 +71,7 @@ bool Game::load(const u8* data, u32 len) {
     }
     tmp.old_r_asked = tmp.old_r_done = tmp.old_q_off = 0;
     if (tmp.away_act >= ACT_COUNT) tmp.away_act = ACT_NONE;   // (a cosmetic: never a reason to lose the save)
+    if (tmp.look > 4) tmp.look = 0;        // (the same)
     if (!(tmp.life_flags & LIFE_UTC_AWAY)) tmp.away_until = 0;   // a local-time deadline: count powered time
     tmp.version = SAVE_VERSION;
     if (tmp.accessory >= ACC_COUNT || (tmp.birth_flags & ~BIRTH_CHOSEN) || tmp.last_treat > TREAT_COUNT)
@@ -445,9 +446,14 @@ void Game::check_bedtime() {
     }
     if (scene == SC_SETTINGS && back_scene == SC_SLEEP && b != BED_NONE) back_night = 1;   // night fell meanwhile
     night_sleep = scene == SC_SLEEP && b != BED_NONE;
-    if (b != BED_SLEEP) return;
+    // switched on in the drowsy hour (a power cut at 19:40 after she had gone to bed): straight back to sleep,
+    // not an hour of play first
+    if (b != BED_SLEEP && !(first && b == BED_DROWSY && scene == SC_HOME)) return;
     if (scene == SC_HOME && !party) { greeting = 0; doze(!first); }   // up past bedtime: asleep on her feet
     else if (scene == SC_LOUNGE) doze(false);                          // on the lounger: just lies back
+    else if (scene == SC_TOYS || scene == SC_GAME || scene == SC_MUSIC || scene == SC_CLOUD || scene == SC_DRESS ||
+             scene == SC_MARBLE || scene == SC_BALLOON || scene == SC_FEED || scene == SC_ALBUM || scene == SC_INFO)
+        doze(true);                        // still playing at sleep time: the game ends, she nods off where she stands
 }
 
 Mood Game::mood() const {
@@ -561,7 +567,8 @@ void Game::minute() {
     u16* v = s.stat;
     u16 old[NSTATS];
     for (int i = 0; i < NSTATS; i++) old[i] = v[i];
-    if (scene == SC_LEAVE || scene == SC_AWAY || scene == SC_RETURN) return;   // out with friends
+    if (scene == SC_LEAVE || scene == SC_AWAY || scene == SC_RETURN || (scene == SC_ASK && r_back == SC_AWAY))
+        return;                            // out with friends (a question asked on her break too)
     if (scene == SC_SLEEP || scene == SC_LOUNGE) {   // resting: energy refills, other needs slow down
         v[ENERGY] = (u16)clamp(v[ENERGY] + SLEEP_ENERGY_GAIN);
         v[HUNGER] = (u16)clamp(v[HUNGER] - DECAY_HUNGER / 2);
@@ -1156,7 +1163,15 @@ void Game::mode_input(int type, int x, int y) {
         dirty = 1;
         break;
     case SC_DRESS:
-        if (type == IN_TOUCH) {
+        if (type == IN_TOUCH && look_at(x, y) >= 0) {   // another egg's colours (her name stays her own)
+            int i = look_at(x, y);
+            u8 l = (u8)(i == s.character ? 0 : i + 1);
+            if (s.look != l) want_save = 1;
+            s.look = l;
+            dress_at = clock_ms ? clock_ms : 1;
+            burst(P_SPARKLE, SCREEN_W / 2, 200, 6);
+            cue(SFX_DRESS);
+        } else if (type == IN_TOUCH) {
             if (y >= 340 && y <= 440) {
                 int i = (x - 16) / 86;
                 if (x >= 16 && i >= 0 && i < ACC_COUNT) {
@@ -1328,6 +1343,7 @@ void Game::input(int type, int x, int y) {
         }
         break;
     case SC_EGG:                           // taps and shakes both nudge the egg
+        if (bedtime() == BED_SLEEP) break; // the egg sleeps through the parent's night too: hatching waits for morning
         dirty = 1;
         wobble_end = clock_ms + WOBBLE_MS;
         wobbling = 1;
@@ -1750,7 +1766,7 @@ void Game::advance(u32 ms) {
         away_ms = away_ms > ms ? away_ms - ms : 0;
     u32 grow = 0;
     if (!s.hatched) {
-        if (scene == SC_EGG) s.egg_ms += ms;   // the picker does not age the egg
+        if (scene == SC_EGG && bedtime() != BED_SLEEP) s.egg_ms += ms;   // nor the picker, nor the night
         if (s.egg_ms >= EGG_HATCH_MS && scene == SC_EGG) { grow = s.egg_ms - EGG_HATCH_MS; hatch(); }
     } else {
         grow = ms;

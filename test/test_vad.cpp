@@ -24,10 +24,16 @@ int main() {
         assert(v.speech && start == VAD_START_FRAMES);
         assert(feed(v, 150, 2000) == VAD_END);
     }
-    {   // the room frames: the speaker's fading tail and a settling zero do not set the threshold
+    {   // the room frames: the speaker's fading tail does not set the threshold, a settling zero is the floor
         int odd[VAD_ROOM_FRAMES] = {9000, 0, 150, 160, 7000};
         Vad v = vad_begin(odd);
-        assert(v.thr == 480);
+        assert(v.thr == VAD_MIN_RMS);
+    }
+    {   // she answers at once: her word covers four of the five room frames, the quiet one sets the floor
+        int early[VAD_ROOM_FRAMES] = {150, 2500, 2600, 2400, 2500};
+        Vad v = vad_begin(early);
+        assert(v.thr == 450);
+        assert(vad_step(v, 2500) == VAD_WAIT && vad_step(v, 2500) == VAD_START);
     }
     {   // a word into the room frames cannot make her deaf to the rest of the answer
         int loud[VAD_ROOM_FRAMES] = {2500, 2600, 2400, 2500, 2550};
