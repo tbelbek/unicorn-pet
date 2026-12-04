@@ -306,6 +306,7 @@ static bool edge(bool down, bool* last, uint32_t* t, uint32_t debounce) {
 // PWR is also the AXP2101's power key. While the screen is dark we only wake every SLEEP_POLL_US,
 // so a child's quick press (~100 ms) would often fall between two looks at EXIO4: the PMU latches
 // a short press as an interrupt flag, which is read (and cleared) instead.
+// A press held past the PMU's IRQ level (1-2.5 s) latches as a long press instead (bit 2): either counts.
 // One register read per dark wake (INTSTS2, bit 3 = PKEY short press), cleared only when set: the
 // library's getIrqStatus() + clearIrqStatus() are six I2C transactions, every 200 ms all night.
 static bool pmu_short_press() {
@@ -313,10 +314,11 @@ static bool pmu_short_press() {
     Wire.beginTransmission(AXP2101_SLAVE_ADDRESS);
     Wire.write(0x49);
     if (Wire.endTransmission(false) != 0 || Wire.requestFrom((uint8_t)AXP2101_SLAVE_ADDRESS, (uint8_t)1) != 1) return false;
-    if (!(Wire.read() & 0x08)) return false;
+    uint8_t v = Wire.read() & 0x0C;           // short (bit 3) or long (bit 2) press
+    if (!v) return false;
     Wire.beginTransmission(AXP2101_SLAVE_ADDRESS);
     Wire.write(0x49);
-    Wire.write(0x08);                         // write-1-to-clear
+    Wire.write(v);                            // write-1-to-clear
     Wire.endTransmission();
     return true;
 }
@@ -415,11 +417,14 @@ static void batlog_poll(bool plugged, uint32_t now) {
 
 static bool keep_old_save;                    // an unreadable save could not be backed up: leave it alone
 
+static bool from_mirror;                      // she came back from the LittleFS copy at boot
+
 static bool save_game() {                     // true: the NVS copy took it
-    if (keep_old_save) return false;
+    if (keep_old_save && !from_mirror) return false;
     uint8_t buf[up::SAVE_SIZE];
     game.save(buf);
-    store_save_put(buf, sizeof buf);          // the copy outside NVS (see store.h)
+    store_save_put(buf, sizeof buf);          // the copy outside NVS (see store.h): kept up to date even while
+    if (keep_old_save) return false;          // an unreadable NVS save must be left alone
     return prefs.putBytes("save", buf, sizeof buf) == sizeof buf;
 }
 
@@ -429,7 +434,21 @@ static bool restore_mirror() {
     uint32_t n = store_save_get(buf, sizeof buf);
     if (!n || !game.load(buf, n)) return false;
     Serial.println("save restored from the LittleFS copy");
+    from_mirror = true;
     return true;
+}
+
+// The LittleFS copy holds a longer life than the NVS save that loaded (a session whose NVS writes failed):
+// that one is her.
+static void prefer_longer_mirror() {
+    uint8_t buf[up::SAVE_SIZE * 2];
+    uint32_t n = store_save_get(buf, sizeof buf);
+    up::Game* t = n ? new up::Game() : nullptr;
+    if (t && (t->init(1), t->load(buf, n)) && t->s.age_s > game.s.age_s && game.load(buf, n)) {
+        Serial.println("save taken from the LittleFS copy (a longer life than the NVS one)");
+        save_game();
+    }
+    delete t;
 }
 
 // A save an older firmware could not read waits in "save_bad" (an update rolled back, then the older one
@@ -459,7 +478,13 @@ static void load_game() {
     }
     uint8_t* buf = (uint8_t*)malloc(len);     // any size: a newer firmware's save may be longer
     size_t n = buf ? prefs.getBytes("save", buf, len) : 0;
-    if (n && game.load(buf, n)) { Serial.println("save loaded"); free(buf); restore_bad_save(true); return; }
+    if (n && game.load(buf, n)) {
+        Serial.println("save loaded");
+        free(buf);
+        prefer_longer_mirror();
+        restore_bad_save(true);
+        return;
+    }
     // Keep it (a newer firmware's, or a bad write) instead of overwriting it with the new egg: a
     // later firmware can still read it back from "save_bad". If it cannot be kept, never overwrite.
     bool kept = false;
@@ -567,7 +592,7 @@ void setup() {
         // ADC channels nobody reads (isVbusIn() is a status bit; the battery's voltage stays on for the %)
         pmu.disableVbusVoltageMeasure(); pmu.disableSystemVoltageMeasure(); pmu.disableTemperatureMeasure();
         pmu.disableIRQ(XPOWERS_AXP2101_ALL_IRQ);
-        pmu.enableIRQ(XPOWERS_AXP2101_PKEY_SHORT_IRQ);
+        pmu.enableIRQ(XPOWERS_AXP2101_PKEY_SHORT_IRQ | XPOWERS_AXP2101_PKEY_LONG_IRQ);
         pmu.clearIrqStatus();
     }
     expander_init();

@@ -198,7 +198,15 @@ bool journal_add(const uint8_t* wav, uint32_t len, int question, uint32_t local_
     snprintf(path, sizeof path, "%s/%lu_%d.wav", dir, (unsigned long)local_s, question);
     File f = fs->open(path, "w");
     if (!f) return false;
-    bool ok = f.write(wav, len) == len;
+    bool ok = true;
+    // in 4 KB pieces: LittleFS holds its lock for a whole write() call, and the main loop's save would wait
+    // out a 200 KB one (the screen and the buttons frozen meanwhile)
+    for (uint32_t at = 0; ok && at < len; at += 4096) {
+        uint32_t k = len - at < 4096 ? len - at : 4096;
+        ok = f.write(wav + at, k) == k;
+        f.flush();
+        delay(1);
+    }
     f.close();
     if (!ok) fs->remove(path);
     return ok;
