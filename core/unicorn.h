@@ -125,7 +125,7 @@ enum Lang { LANG_TR, LANG_EN, LANG_ES, LANG_FR, LANG_DE, LANG_PT, LANG_IT, LANG_
 enum BedRow { BEDR_ON, BEDR_BED, BEDR_WAKE, BEDR_WAKE_WE, BEDR_LAMP, BEDR_BACK, BEDR_ROWS };
 enum { LAMP_OFF = 1 };
 // What the calendar puts around her (bits, several at once): Turkish and Swedish days, New Year. The
-// season is the northern one, from the month; the weather comes from the internet twice a day.
+// season is the northern one, from the month; the weather comes from the internet every 4 hours.
 enum Fest { FEST_TREE = 1, FEST_FIREWORKS = 2, FEST_ADVENT = 4, FEST_LUCIA = 8, FEST_TR = 16, FEST_CHILDREN = 32,
             FEST_SE = 64, FEST_MIDSUMMER = 128, FEST_EASTER = 256, FEST_VALBORG = 512, FEST_BAYRAM = 1024 };
 enum Season { SEASON_NONE, SEASON_WINTER, SEASON_SPRING, SEASON_SUMMER, SEASON_AUTUMN };

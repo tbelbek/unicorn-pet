@@ -207,7 +207,7 @@ void clock_poll(uint32_t now_ms) {
         if (r.weather) { weather = r.weather; temp_c = r.temp_c; weather_new = true; }
         if (r.utc) clock_set_utc(r.utc + (millis() - r.at_ms + 500) / 1000);   // + the seconds since NTP answered
         ota_seen(r.newest);                // the settings mark a waiting update
-        next_ms = now_ms + (r.utc ? 12u * 3600000u : 30u * 60000u);   // twice a day, or retry soon
+        next_ms = now_ms + (r.utc ? 4u * 3600000u : 30u * 60000u);    // every 4 h (the weather), or retry soon
         if (!next_ms) next_ms = 1;
     }
     // one radio owner: no sync while a parent's WiFi setup holds the radio

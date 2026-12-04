@@ -124,7 +124,7 @@ night costs nothing.
 
 The day comes from the wall clock. On the board the RTC keeps UTC, and the firmware turns it into
 local time with the time zone's rules, so summer time switches by itself, even offline. With WiFi
-(see "WiFi and location" below) the clock sets itself about twice a day. Without it, the RTC is
+(see "WiFi and location" below) the clock sets itself every 4 hours. Without it, the RTC is
 set from the firmware's build time on the first boot after flashing. If the battery runs completely flat the
 clock restarts at that build time: breaks still work, but the date is a guess, so the day and
 evening skies, the album and the garden pause until a parent sets the clock (settings > **SAAT**)
@@ -344,7 +344,7 @@ New firmware comes over WiFi from this repository's GitHub releases, signed, and
 
 **For parents:** parent settings > **SAAT** > **GÜNCELLEME** shows the running version (`V3 >`). A
 yellow dot there (and on the SAAT row) means a newer version has been seen: the toy looks quietly during
-its twice-daily clock sync. **KONTROL** asks now; **YENİ SÜRÜM 4** then offers **YÜKLE**. Installing needs
+its clock sync (every 4 h). **KONTROL** asks now; **YENİ SÜRÜM 4** then offers **YÜKLE**. Installing needs
 the USB cable in or at least 50% battery (the page says so when it is missing); it downloads with a
 progress bar (about a minute, the screen stays on, nothing can be pressed), verifies, and restarts into
 the new version. Her save lives in NVS (namespace `unicorn`), which an update never touches, so every day
@@ -425,7 +425,7 @@ Chinese, Hindi, Arabic and Japanese would need glyphs the 8-pixel font cannot ho
   Nationaldagen and Midsommar with the maypole), the New Year tree from 20 December to Epiphany and
   fireworks on New Year's Eve.
 - **The weather outside**: rain or snow falls only when it really does; below 5 °C she wears a long woolly
-  hat. Read twice a day during the clock's WiFi sync, so it costs no extra radio time; without a reading the
+  hat. Read every 4 h during the clock's WiFi sync (a few seconds of radio, no separate connection); without a reading the
   calendar decides (a little December snow). The town comes from ip-api.com (the request the time zone
   already makes), rounded to a tenth of a degree (~10 km), and only that goes to Open-Meteo (no key, plain
   HTTP, nothing else sent).
