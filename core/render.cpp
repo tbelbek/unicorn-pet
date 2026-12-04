@@ -665,6 +665,139 @@ static void ground(const Game& g, bool night) {
     ellipse(SCREEN_W / 2 + nx, 339 + ny, 96, 11, night ? NGROUND2 : GROUND2);
 }
 
+// the calendar's decorations (decor): hand-drawn like the rest, on a 2-4 px grid
+static const char* const D_FLAKE[5] = {"..w..", "w.w.w", ".www.", "w.w.w", "..w.."};
+static const char* const D_LEAF[5] = {"...oo", "..oao", ".oaao", "oaao.", "oo..."};
+static const char* const D_BLOOM[4] = {".p.", "pcp", ".p.", ".g."};
+static const char* const D_TREE[17] = {"......y......", ".....yyy.....", "......g......", ".....ggg.....", "....ggrgg....", ".....ggg.....", "....gbggg....", "...ggggyggg..", "....ggggg....", "...ggrggggg..", "..gggggbgggg.", "...ggggggg...", "..ggygggrggg.", ".ggggggggyggg", "ggrgggbgggggg", "......t......", ".....ttt....."};
+static const char* const D_FLAG_TR[7] = {"rrrrrrrr", "rrwwrrrr", "rwrrrwrr", "rwrrwwwr", "rwrrrwrr", "rrwwrrrr", "rrrrrrrr"};
+static const char* const D_FLAG_SE[7] = {"bbbybbbb", "bbbybbbb", "bbbybbbb", "yyyyyyyy", "bbbybbbb", "bbbybbbb", "bbbybbbb"};
+static const char* const D_PENNANT[5] = {"ccccc", "ccccc", ".ccc.", ".ccc.", "..c.."};
+static const char* const D_LANTERN[9] = {"..k..", ".kkk.", "rrrrr", "ryyyr", "ryyyr", "ryyyr", "rrrrr", ".kkk.", "..k.."};
+static const char* const D_BALLOON[11] = {".ccc.", "cchcc", "ccccc", "ccccc", ".ccc.", "..c..", "..s..", ".s...", "..s..", "...s.", "..s.."};
+static const char* const D_STAR[9] = {"....o....", "...ooo...", "..ooyoo..", "ooooyoooo", ".ooyyyoo.", "..ooyoo..", ".ooo.ooo.", ".oo...oo.", "o.......o"};
+static const char* const D_CANDLE[7] = {".y.", "yoy", ".y.", "www", "www", "www", "www"};
+static const char* const D_POLE[19] = {"....l....", "...lgl...", "..g.l.g..", ".p..l..p.", "gggglgggg", "g..glg..g", "p.g.l.g.p", ".g..l..g.", "gp..l..pg", "g...l...g", ".gp.l.pg.", "..g.l.g..", "....l....", "....l....", "....l....", "....l....", "....l....", "....l....", "...lll..."};
+static const char* const D_TWIGS[12] = {"p...t..y", ".t..t.t.", "..t.tt.c", "y..ttt..", ".t.tt.t.", "..ttt..p", "c..tt...", "...tt...", "..vvvv..", "..vhvv..", "..vvvv..", "...vv..."};
+static const char* const D_PAINTED_EGG[5] = {".aa.", "abba", "aaaa", "abba", ".aa."};
+static const char* const D_FIRE1[8] = {"...y....", "..yoy...", ".yooy.y.", ".yorroy.", "yorrroy.", ".orrro..", "bbbbbbbb", ".b.bb.b."};
+static const char* const D_FIRE2[8] = {"....y...", ".y.yoy..", ".yooyy..", "yorroy..", ".yorrroy", "..orro..", "bbbbbbbb", ".b.bb.b."};
+
+static u32 mix32(u32 x) { x ^= x >> 16; x *= 0x7FEB352Du; x ^= x >> 15; x *= 0x846CA68Bu; return x ^ (x >> 16); }
+
+// Things falling through her sky (snow, rain, leaves): n of them, each its own column, speed and sway.
+static void falling(const Game& g, int kind, int n) {
+    u32 t = now(g);
+    if (g.calm()) n /= 2;
+    static const u16 FLAKE[1] = {rgb(0xF4, 0xF8, 0xFF)}, DROP[1] = {rgb(0x6F, 0xB6, 0xF0)};
+    static const u16 LEAVES[3][2] = {{rgb(0xC0, 0x4A, 0x1A), rgb(0xFF, 0x9F, 0x43)}, {rgb(0x9C, 0x2A, 0x2A), rgb(0xE0, 0x50, 0x40)},
+                                    {rgb(0xB0, 0x80, 0x10), rgb(0xFF, 0xD0, 0x50)}};
+    static const char* const DROP_ART[3] = {"d", "d", "d"};
+    for (int i = 0; i < n; i++) {
+        u32 h = mix32((u32)i * 2654435761u + 17u);
+        int speed = kind == W_RAIN ? 180 + (int)(h % 80) : kind == W_SNOW ? 18 + (int)(h % 16) : 26 + (int)(h % 14);   // px/s
+        int y = 92 + (int)((t / 10 * (u32)speed / 100 + (h >> 8)) % 250);        // from under the header to the ground
+        int x = (int)((h >> 4) % (SCREEN_W - 16)) + 4;
+        if (kind != W_RAIN && !g.calm()) x += wave(t + h % 4000, kind == W_SNOW ? 3000 : 2200, kind == W_SNOW ? 6 : 12);
+        if (kind == W_SNOW) art(D_FLAKE, 5, "w", FLAKE, x, y, h % 3 ? 2 : 3);
+        else if (kind == W_RAIN) art(DROP_ART, 3, "d", DROP, x, y, 3);
+        else art(D_LEAF, 5, "oa", LEAVES[h % 3], x, y, 3, (t / 700 + i) & 1);   // a leaf: tumbling
+    }
+}
+
+// A string of little flags under the header: Turkey's (milli bayramlar), Sweden's, or coloured pennants.
+static void bunting(int kind) {
+    static const u16 TR[2] = {rgb(0xE3, 0x0A, 0x17), rgb(0xFF, 0xFF, 0xFF)}, SE[2] = {rgb(0x00, 0x6A, 0xC7), rgb(0xFE, 0xCC, 0x00)};
+    for (int x = 0; x < SCREEN_W; x += 2) {                // the string sags a little between its ends
+        int d = x - SCREEN_W / 2, y = 98 + 10 - d * d * 10 / (SCREEN_W * SCREEN_W / 4);
+        fill(x, y, x + 2, y + 2, DIM);
+    }
+    for (int k = 0; k < 8; k++) {
+        int cx = 23 + k * 46, d = cx - SCREEN_W / 2, y = 100 + 10 - d * d * 10 / (SCREEN_W * SCREEN_W / 4);
+        if (kind == FEST_TR) art(D_FLAG_TR, 7, "rw", TR, cx - 12, y, 3);
+        else if (kind == FEST_SE) art(D_FLAG_SE, 7, "by", SE, cx - 12, y, 3);
+        else { u16 c[1] = {RAINBOW[k % 7]}; art(D_PENNANT, 5, "c", c, cx - 7, y, 3); }
+    }
+}
+
+// Fireworks in the New Year's night sky: bursts growing and fading, each in its turn.
+static void fireworks(const Game& g) {
+    u32 t = now(g);
+    for (int b = 0; b < 3; b++) {
+        u32 cyc = (t + (u32)b * 700) % 2100, h = mix32((t + (u32)b * 700) / 2100 * 3 + (u32)b);
+        int cx = 60 + (int)(h % 250), cy = 120 + (int)((h >> 8) % 90), r = (int)cyc * 40 / 2100;
+        if (cyc > 1700) continue;                          // a moment of dark between bursts
+        u16 c = RAINBOW[(h >> 16) % 7];
+        for (int a = 0; a < 64; a += 8) {
+            int x = cx + r * sin64((u32)a + 16) / 256, y = cy + r * sin64((u32)a) / 256 + (int)cyc / 120;   // and they drop
+            fill(x - x % 3, y - y % 3, x - x % 3 + 3, y - y % 3 + 3, c);
+        }
+    }
+}
+
+// The calendar around her: the season, the weather, Turkey's and Sweden's days, New Year (Game::fest).
+static void decor(const Game& g, bool night) {
+    int f = g.fest(), season = g.season(), w = g.weather();
+    if (!f && season == SEASON_NONE && w == W_NONE) return;
+    u32 t = now(g);
+    int gy = 346 + burn_y(g);
+    if ((f & FEST_FIREWORKS) && (night || g.phase() != PH_DAY)) fireworks(g);
+    // the ground
+    if (w == W_SNOW || (season == SEASON_WINTER && w == W_NONE))   // the weather knows best; else the calendar
+        ellipse(SCREEN_W / 2 + burn_x(g), gy - 7, 110, 6, night ? rgb(0x9A, 0xA4, 0xC0) : rgb(0xE8, 0xF0, 0xFF));   // snow on it
+    else if (season == SEASON_SPRING) {
+        static const short BX[7] = {70, 104, 140, 226, 262, 296, 318};
+        for (int i = 0; i < 7; i++) {
+            u16 c[3] = {RAINBOW[(i * 3) % 7], YELLOW, rgb(0x3A, 0xA8, 0x5A)};
+            art(D_BLOOM, 4, "pcg", c, BX[i] + burn_x(g), gy - 18 + (i & 1) * 3, 3);
+        }
+    }
+    if (f & FEST_EASTER) {
+        static const short EX[3] = {80, 112, 288};
+        for (int i = 0; i < 3; i++) { u16 c[2] = {RAINBOW[i * 2 + 1], RAINBOW[(i * 2 + 4) % 7]}; art(D_PAINTED_EGG, 5, "ab", c, EX[i], gy - 16, 3); }
+    }
+    if (f & FEST_LUCIA) {
+        static const u16 C[3] = {YELLOW, rgb(0xFF, 0x9F, 0x43), rgb(0xF4, 0xEE, 0xFF)};
+        static const char* const FLICK[7] = {"..y", "yo.", ".y.", "www", "www", "www", "www"};
+        for (int i = 0; i < 4; i++) art(((t / 300 + i) & 1) ? D_CANDLE : FLICK, 7, "yow", C, i < 2 ? 76 + i * 18 : 262 + i * 18, gy - 26, 3);
+    }
+    // on her left: one big thing
+    static const u16 TREE[5] = {rgb(0x2E, 0x9C, 0x4A), YELLOW, RAINBOW[0], rgb(0x4C, 0xC9, 0xF0), rgb(0x8B, 0x5A, 0x3C)};
+    if (f & FEST_TREE) art(D_TREE, 17, "gyrbt", TREE, 6, gy - 17 * 4 + 2, 4);
+    else if (f & FEST_MIDSUMMER) {
+        static const u16 POLE[3] = {rgb(0x2E, 0x7A, 0x3A), rgb(0x5E, 0xC8, 0x6A), PINK};   // wrapped in leaves, flowers
+        art(D_POLE, 19, "lgp", POLE, 8, gy - 19 * 4 + 2, 4);
+    } else if (f & FEST_EASTER) {
+        static const u16 TW[7] = {rgb(0x8B, 0x5A, 0x3C), PINK, YELLOW, rgb(0x4C, 0xC9, 0xF0), rgb(0x9B, 0x6B, 0xFF), INK, YELLOW};
+        art(D_TWIGS, 12, "tpycvhy", TW, 10, gy - 12 * 4 + 2, 4);
+    } else if ((f & FEST_VALBORG) && (night || g.phase() != PH_DAY)) {
+        static const u16 FIRE[4] = {YELLOW, rgb(0xFF, 0x9F, 0x43), rgb(0xE0, 0x30, 0x40), rgb(0x8B, 0x5A, 0x3C)};
+        art((t / 250) & 1 ? D_FIRE1 : D_FIRE2, 8, "yorb", FIRE, 8, gy - 8 * 5 + 2, 5);
+    } else if (f & FEST_CHILDREN) {
+        for (int i = 0; i < 3; i++) {
+            u16 c[3] = {RAINBOW[i * 2], INK, LILAC};
+            art(D_BALLOON, 11, "chs", c, 6 + i * 16, gy - 11 * 3 - 40 + (i == 1 ? -14 : 0) + wave(t + i * 400, 2400, 3), 3);
+        }
+    }
+    // up top: flags, lanterns, the Advent star
+    if (f & FEST_TR) bunting(FEST_TR);
+    else if (f & FEST_SE) bunting(FEST_SE);
+    else if (f & FEST_BAYRAM) {
+        bunting(0);
+        static const u16 LANT[4] = {rgb(0x8B, 0x5A, 0x3C), rgb(0xE0, 0x30, 0x40), YELLOW, rgb(0xFF, 0xF6, 0xC8)};
+        for (int i = 0; i < 3; i++) art(D_LANTERN, 9, "kry", LANT, 70 + i * 112, 112 + (i == 1 ? 8 : 0) + wave(t + i * 500, 3000, 2), 3);
+    } else if (f & FEST_ADVENT) {
+        static const u16 STAR[2] = {rgb(0xFF, 0x8C, 0x2E), YELLOW};
+        fill(152, HEADER_Y1, 154, 100, DIM);              // it hangs in the window
+        art(D_STAR, 9, "oy", STAR, 135, 100, 4);
+    }
+    // the sky's weather, then the season's
+    if (w == W_RAIN) falling(g, W_RAIN, 24);
+    else if (w == W_SNOW) falling(g, W_SNOW, 18);
+    else if (w == W_NONE && season == SEASON_WINTER) falling(g, W_SNOW, 8);   // no reading: a little December snow
+    else if (season == SEASON_AUTUMN && w != W_RAIN) falling(g, 0, 7);
+}
+
 // Her side-view scale: a foal is drawn a size smaller. Offsets around her were designed at x6,
 // so P() scales them with her; her feet stay on the same ground line.
 static int SC = 6;
@@ -731,6 +864,17 @@ static void unicorn_side(const Game& g, int state, bool night, int frame, int dy
         }
     }
     int acc = acc_draw >= 0 ? acc_draw : g.s.accessory;
+    if (acc_draw < 0 && g.cold()) {        // cold outside: a red woolly hat (instead of the accessory)
+        static const char* const HAT[15] = {"pp..........", "pp..........", ".kk.........", "..kk........", "..kkk.......",
+                                            "...kwk......", "....kkk.....", "....kkkk....", "....kwwkk...", "...kkkkkkk..",
+                                            "...kkkkkkkk.", "..kwwkkwwkk.", "..kkkkkkkkk.", ".bbbbbbbbbbb", ".bbbbbbbbbbb"};
+        // a long, pointy knitted hat, its tip and pom-pom hanging back (drawn facing right, mirrored)
+        static const u16 c[3] = {rgb(0xF4, 0xEE, 0xFF), rgb(0xE0, 0x30, 0x40), rgb(0xF4, 0xEE, 0xFF)};
+        int ax = UP_HEAD[state][frame][0], ay = UP_HEAD[state][frame][1] + (rigged ? head_dy : 0);
+        if (flip) ax = UP_SIDE_W - 1 - ax;
+        art(HAT, 15, "pkb", c, x0 + ax * sx - 7 * SC, top + ay * sy - 15 * SC + P(30), SC, flip);   // pulled down over her head
+        return;
+    }
     if (acc > ACC_NONE && acc < ACC_COUNT) {   // the accessory follows her head in every pose
         int ax = UP_HEAD[state][frame][0], ay = UP_HEAD[state][frame][1] + (rigged ? head_dy : 0);
         if (flip) ax = UP_SIDE_W - 1 - ax;
@@ -819,6 +963,7 @@ static void home_like(const Game& g, int state, const char* sub, bool night, int
     battery_icon(g, SCREEN_W - 52, 46);
     if (g.wifi_busy()) wifi_glyph(SCREEN_W - 84, 60, 2, g.wifi_stage >= WST_OK ? rgb(0x5E, 0xE0, 0x7A) : LILAC);   // setup under way
     ground(g, night);
+    decor(g, night);                       // the season, the weather, the day's holiday (behind her)
     // messes sit on the floor beside her; during a bath they shrink away
     int n = g.scene == SC_WASH ? g.wash_messes : g.scene == SC_SLEEP ? 0 : g.messes();
     int size = 4;
@@ -1769,7 +1914,7 @@ static void hhmm(int minute, char (&out)[8]) {   // minutes after midnight -> "1
 
 // SC_SETTINGS page 2: bedtime and wake-up time. Left half of a row: -10 min, right half: +10 min.
 static void scene_bedtime(const Game& g) {
-    static const short names[BEDR_ROWS] = {S_BED_RULE, S_BED_AT, S_WAKE_AT, S_WAKE_WE, S_BACK};
+    static const short names[BEDR_ROWS] = {S_BED_RULE, S_BED_AT, S_WAKE_AT, S_WAKE_WE, S_LAMP, S_BACK};
     text(T(S_BED_TITLE), SCREEN_W / 2, 30, 2, YELLOW);
     bool on = !(g.s.opts & OPT_NO_BEDTIME);
     for (int i = 0; i < BEDR_ROWS; i++) {
@@ -1779,11 +1924,14 @@ static void scene_bedtime(const Game& g) {
             hhmm(g.clock_min(i == BEDR_BED ? T_BED : i == BEDR_WAKE ? T_WAKE : T_WAKE_WE), t);
             cat(v, "-  "); cat(v, t); cat(v, "  +");
         }
+        if (i == BEDR_LAMP) {
+            if (g.lamp_ms()) fmt(v, S_MIN, g.lamp_ms() / 60000); else cat(v, T(S_OFF));
+        }
         settings_row(g, i, T(names[i]), v, false);
     }
-    const char* help[4] = {T(S_BED_HELP_1), T(S_BED_HELP_2),
-                           T(S_BED_HELP_3), g.today().known ? "" : T(S_BED_NO_CLOCK)};
-    for (int k = 0; k < 4; k++) text(help[k], SCREEN_W / 2, SET_Y0 + BEDR_ROWS * SET_ROW_H + 16 + k * 18, 1, DIM);
+    const char* help[3] = {T(S_BED_HELP_1), T(S_BED_HELP_2),   // (no room for a fourth line under six rows)
+                           g.today().known ? T(S_BED_HELP_3) : T(S_BED_NO_CLOCK)};
+    for (int k = 0; k < 3; k++) text(help[k], SCREEN_W / 2, SET_Y0 + BEDR_ROWS * SET_ROW_H + 12 + k * 18, 1, DIM);
     text(T(S_HINT_BED), SCREEN_W / 2, 420, 1, DIM);
 }
 

@@ -1474,6 +1474,63 @@ TEST(music_garden_echoes_the_tune_once) {
     for (int t = 0; t < 40; t++) { u32 f = g.tick(100); CHECK(!(f & F_SOUND)); }   // no echo after exit
 }
 
+TEST(night_light_after_bedtime) {
+    Game g = hatched();                        // put to bed at 21:00: the screen stays a soft light 10 minutes
+    g.set_wall(at(2026, 7, 1, 18, 0)); run(g, 300);
+    g.set_wall(at(2026, 7, 1, 21, 0)); run(g, 300);
+    EQ(g.scene, SC_SLEEP); CHECK(g.lamp_on());
+    int lit = g.screen_brightness();
+    run(g, 5 * 60000);
+    CHECK(g.screen_on); EQ(g.screen_brightness(), lit);       // halfway: lit, as bright as at the start
+    run(g, 3 * 60000 + 30000);
+    CHECK(g.screen_on); CHECK(g.screen_brightness() < lit);   // the last third: dimming
+    run(g, 90000 + 100);
+    CHECK(!g.screen_on); CHECK(!g.lamp_on());                // then dark
+    Game o = hatched();                        // the parent switched it off: dark after the usual 20 s
+    o.s.lamp = LAMP_OFF;
+    o.set_wall(at(2026, 7, 1, 18, 0)); run(o, 300);
+    o.set_wall(at(2026, 7, 1, 21, 0)); run(o, SCREEN_OFF_MS + 500);
+    CHECK(!o.screen_on);
+    Game n = hatched();                        // a nap by day: no night light
+    n.set_wall(at(2026, 7, 1, 14, 0)); run(n, 300);
+    tap_menu(n, MENU_SLEEP); run(n, 300);
+    CHECK(!n.lamp_on());
+    Game s = hatched();                        // the setting: 10 -> 20 -> 30 -> off -> 10, kept in the save
+    s.input(IN_PARENT, 0, 0);
+    tap_set(s, 300, SET_SLEEP); EQ(s.set_page, 2);
+    for (int want : {2, 3, (int)LAMP_OFF, 0}) { s.input(IN_TOUCH, 300, SET_Y0 + BEDR_LAMP * SET_ROW_H + 18); EQ(s.s.lamp, want); }
+    s.input(IN_TOUCH, 300, SET_Y0 + BEDR_LAMP * SET_ROW_H + 18);
+    u8 buf[SAVE_SIZE]; s.save(buf);
+    Game r; r.init(1); CHECK(r.load(buf, SAVE_SIZE)); EQ(r.lamp_ms(), 20u * 60000);
+}
+
+TEST(the_calendar_days) {
+    Game g = hatched();
+    auto on = [&](int y, int m, int d, int h = 12) { g.set_wall(at(y, m, d, h, 0)); return g.fest(); };
+    CHECK(on(2026, 12, 25) & FEST_TREE);   CHECK(on(2027, 1, 6) & FEST_TREE);   CHECK(!(on(2027, 1, 7) & FEST_TREE));
+    CHECK(on(2026, 12, 31, 23) & FEST_FIREWORKS); CHECK(!(on(2026, 12, 31, 12) & FEST_FIREWORKS));
+    CHECK(on(2026, 11, 29) & FEST_ADVENT); CHECK(!(on(2026, 11, 28) & FEST_ADVENT));   // 2026: Advent from Sun 29 Nov
+    CHECK(on(2026, 12, 13) & FEST_LUCIA);
+    for (int md : {423, 519, 830, 1029}) CHECK(on(2027, md / 100, md % 100) & FEST_TR);
+    CHECK(on(2027, 4, 23) & FEST_CHILDREN); CHECK(!(on(2027, 5, 19) & FEST_CHILDREN));
+    CHECK(on(2027, 6, 6) & FEST_SE);
+    CHECK(on(2026, 6, 19) & FEST_MIDSUMMER); CHECK(on(2026, 6, 21) & FEST_MIDSUMMER);   // Fri 19 .. Sun 21 June
+    CHECK(!(on(2026, 6, 18) & FEST_MIDSUMMER)); CHECK(!(on(2026, 6, 22) & FEST_MIDSUMMER));
+    CHECK(on(2026, 4, 2) & FEST_EASTER); CHECK(on(2026, 4, 6) & FEST_EASTER);   // Easter Sunday 5 April 2026
+    CHECK(!(on(2026, 4, 7) & FEST_EASTER)); CHECK(on(2027, 3, 28) & FEST_EASTER);   // ... 28 March 2027
+    CHECK(on(2026, 4, 30, 20) & FEST_VALBORG); CHECK(!(on(2026, 4, 30, 10) & FEST_VALBORG));
+    CHECK(on(2026, 3, 22) & FEST_BAYRAM); CHECK(!(on(2026, 3, 23) & FEST_BAYRAM)); CHECK(on(2027, 5, 19) & FEST_BAYRAM);
+    EQ(on(2026, 7, 15), 0);
+    g.set_wall(at(2026, 7, 15, 12, 0), false); EQ(g.fest(), 0); EQ(g.season(), SEASON_NONE);   // no trusted calendar
+    g.set_wall(at(2026, 1, 15, 12, 0)); EQ(g.season(), SEASON_WINTER);
+    g.set_wall(at(2026, 4, 15, 12, 0)); EQ(g.season(), SEASON_SPRING);
+    g.set_wall(at(2026, 10, 15, 12, 0)); EQ(g.season(), SEASON_AUTUMN);
+    EQ(g.weather(), W_NONE);                   // the weather: until the next reading is due, then unknown again
+    g.set_weather(W_RAIN); EQ(g.weather(), W_RAIN);
+    g.set_weather(99); EQ(g.weather(), W_RAIN);
+    run(g, WEATHER_MS + 1000); EQ(g.weather(), W_NONE);
+}
+
 TEST(mirror_colours_keep_her_name) {
     Game g = hatched();
     int me = g.s.character, other = (me + 1) % 4;
@@ -2302,6 +2359,7 @@ TEST(charging_at_night_and_elsewhere) {
     EQ(g.scene, SC_LOUNGE);
     plug(g, false);
     Game t = hatched();
+    t.s.lamp = LAMP_OFF;                       // (the night light has its own test)
     t.set_wall(at(2026, 7, 1, 22, 0)); settle(t);
     t.set_plugged(false);
     t.set_stat(ENERGY, 1000);
@@ -3999,7 +4057,7 @@ int main() {
         T(minigame_joy_does_not_depend_on_the_score), T(minigame_stars_keep_coming),
         T(event_play_refused_when_tired), T(event_sleep_until_rested), T(event_sleep_woken_early),
         T(event_wash_dissolves_messes), T(messes_follow_cleanliness),
-        T(event_pet_hearts_and_rationed_happiness), T(event_info_from_the_header), T(render_band_matches_render), T(bedtime_reaches_the_toys_and_the_egg), T(mirror_colours_keep_her_name),
+        T(event_pet_hearts_and_rationed_happiness), T(event_info_from_the_header), T(render_band_matches_render), T(bedtime_reaches_the_toys_and_the_egg), T(mirror_colours_keep_her_name), T(night_light_after_bedtime), T(the_calendar_days),
         T(idle_life_blinks_walks_and_hit_box_follows), T(needy_unicorn_stays_put),
         T(cosmetics_pause_while_the_screen_is_dark),
         T(screen_turns_off_and_first_touch_only_wakes), T(menu_strip_takes_the_nearest_button),

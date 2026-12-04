@@ -11,6 +11,7 @@ bool clock_trusted();                   // the date can be believed (else day/ni
 void clock_set_local(uint32_t local);   // a parent set the clock on the settings page
 void clock_poll(uint32_t now_ms);       // call every loop: starts and finishes WiFi syncs
 bool clock_busy();                      // a sync is running: do not light-sleep
+bool clock_weather(int* w, int* t);     // a new weather reading (Weather, deg C) since the last call
 // for the WiFi setup, which runs its own short NTP check on the main task
 void ntp_start();
 bool ntp_done(uint32_t* utc);           // UTC seconds since 2000 once a fresh answer is in

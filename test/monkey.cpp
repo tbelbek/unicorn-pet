@@ -144,7 +144,8 @@ static void check(u32 dt) {
         }
         S.scene = g.scene; S.scene_at = S.now; S.lit_at = S.now; S.sleep_free = 0;
     }
-    if (busy(g) || g.scene == SC_HATCH || (g.screen_on && !S.lit)) S.lit_at = S.now;   // (or it lit itself)
+    if (busy(g) || g.scene == SC_HATCH || (g.screen_on && !S.lit) || g.lamp_on()) S.lit_at = S.now;   // (or it lit itself;
+    // the night light keeps it on a while after bedtime on purpose)
     S.lit = g.screen_on;
     if (g.scene == SC_SLEEP && !g.bed_locked()) S.sleep_free += dt;
 

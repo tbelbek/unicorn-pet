@@ -414,6 +414,24 @@ Chinese, Hindi, Arabic and Japanese would need glyphs the 8-pixel font cannot ho
   still runs off the screen. `make -C test i18n` fails if a language is missing a string.
 - The phone setup page speaks the phone's own language (any of the ten, English otherwise).
 
+### The calendar, the weather, the night light
+
+- **Around her, by the calendar** (home screens; only with a trusted clock): the season (spring flowers in
+  the grass, autumn leaves falling, snow on the ground in winter), Turkey's national days (23 Nisan with
+  balloons, 19 Mayıs, 30 Ağustos, 29 Ekim: a string of flags), Ramazan and Kurban Bayramı (lanterns; their
+  dates are Diyanet's, in `core/game.cpp` `BAYRAM[]`, add a year as it is announced), Sweden's days (Advent
+  star from the first Advent Sunday, Lucia candles, Easter twigs and painted eggs, the Valborg bonfire,
+  Nationaldagen and Midsommar with the maypole), the New Year tree from 20 December to Epiphany and
+  fireworks on New Year's Eve.
+- **The weather outside**: rain or snow falls only when it really does; below 5 °C she wears a long woolly
+  hat. Read twice a day during the clock's WiFi sync, so it costs no extra radio time; without a reading the
+  calendar decides (a little December snow). The town comes from ip-api.com (the request the time zone
+  already makes), rounded to a tenth of a degree (~10 km), and only that goes to Open-Meteo (no key, plain
+  HTTP, nothing else sent).
+- **Night light**: when she falls asleep at bedtime the screen stays a soft light, the sleeping unicorn and
+  her sky, then fades out over its last third. No sound. Parent settings > bedtime page: 10 (default), 20,
+  30 minutes or off.
+
 ## WiFi and location
 
 The toy uses WiFi for its clock, its firmware updates (below) and the home listener of her daily routine

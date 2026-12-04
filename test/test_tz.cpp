@@ -37,6 +37,19 @@ int main() {
     assert(!tz::parse_location("{\"status\":\"fail\",\"message\":\"private range\"}", zone, sizeof zone, &off));
     assert(!tz::parse_location("{\"status\":\"success\",\"timezone\":\"\",\"offset\":0}", zone, sizeof zone, &off));
     assert(!tz::parse_location("{\"status\":\"success\",\"timezone\":\"X\",\"offset\":999999}", zone, sizeof zone, &off));
+    int la, lo, w, c;                       // the town, in tenths of a degree, and the weather there
+    assert(tz::parse_latlon("{\"status\":\"success\",\"lat\":59.3326,\"lon\":18.0649,\"timezone\":\"Europe/Stockholm\"}", &la, &lo));
+    assert(la == 593 && lo == 181);
+    assert(tz::parse_latlon("{\"status\":\"success\",\"lat\":-33.87,\"lon\":-151.21}", &la, &lo) && la == -339 && lo == -1512);
+    assert(!tz::parse_latlon("{\"status\":\"fail\"}", &la, &lo));
+    const char* om = "{\"current_units\":{\"weather_code\":\"wmo code\",\"temperature_2m\":\"C\"},"
+                     "\"current\":{\"time\":\"2026-12-04T15:30\",\"weather_code\":73,\"temperature_2m\":-2.6}}";
+    assert(tz::parse_weather(om, &w, &c) && w == 4 && c == -3);
+    assert(tz::parse_weather("{\"current\":{\"weather_code\":61,\"temperature_2m\":12.4}}", &w, &c) && w == 3 && c == 12);
+    assert(tz::parse_weather("{\"current\":{\"weather_code\":95,\"temperature_2m\":22}}", &w, &c) && w == 3);
+    assert(tz::parse_weather("{\"current\":{\"weather_code\":2,\"temperature_2m\":3.8}}", &w, &c) && w == 2 && c == 4);
+    assert(tz::parse_weather("{\"current\":{\"weather_code\":0,\"temperature_2m\":30}}", &w, &c) && w == 1);
+    assert(!tz::parse_weather("{\"current_units\":{\"weather_code\":\"wmo code\"}}", &w, &c));
 
     const char* se = tz::posix_for("Europe/Stockholm");   // Sweden, 2026: summer time 29 Mar - 25 Oct
     assert(local_offset(se, 2026, 1, 15, 12) == 3600);

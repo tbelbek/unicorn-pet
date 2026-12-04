@@ -110,7 +110,16 @@ enum SettingRow { SET_VOLUME, SET_LIMIT, SET_BREAK, SET_LANG, SET_CLOCK, SET_SLE
 enum Lang { LANG_TR, LANG_EN, LANG_ES, LANG_FR, LANG_DE, LANG_PT, LANG_IT, LANG_RU, LANG_SV, LANG_ID, LANG_COUNT };
 // third settings page: bedtime on/off, bedtime, wake-up time on school days and at weekends (left half -1,
 // right half +1: 10 minutes)
-enum BedRow { BEDR_ON, BEDR_BED, BEDR_WAKE, BEDR_WAKE_WE, BEDR_BACK, BEDR_ROWS };
+enum BedRow { BEDR_ON, BEDR_BED, BEDR_WAKE, BEDR_WAKE_WE, BEDR_LAMP, BEDR_BACK, BEDR_ROWS };
+enum { LAMP_OFF = 1 };
+// What the calendar puts around her (bits, several at once): Turkish and Swedish days, New Year. The
+// season is the northern one, from the month; the weather comes from the internet twice a day.
+enum Fest { FEST_TREE = 1, FEST_FIREWORKS = 2, FEST_ADVENT = 4, FEST_LUCIA = 8, FEST_TR = 16, FEST_CHILDREN = 32,
+            FEST_SE = 64, FEST_MIDSUMMER = 128, FEST_EASTER = 256, FEST_VALBORG = 512, FEST_BAYRAM = 1024 };
+enum Season { SEASON_NONE, SEASON_WINTER, SEASON_SPRING, SEASON_SUMMER, SEASON_AUTUMN };
+enum Weather { W_NONE, W_CLEAR, W_CLOUDS, W_RAIN, W_SNOW, W_COUNT };
+enum { WEATHER_MS = 12 * 3600000,       // a reading counts until the next one is due
+       COLD_C = 5 };                       // at or below this outside: the woolly hat
 // the daily routine page: questions on/off, holiday mode, TV test mode, the week's stars
 enum RoutineRow { RT_ON, RT_HOLIDAY, RT_TV, RT_HABITS, RT_BACK, RT_ROWS };
 // Settings pages, and the WiFi setup flow (the toy shows a QR code for a temporary network of its
@@ -237,7 +246,8 @@ struct Save {
     u16 chat_days[2];         //      local days of the last two "how are you"s, newest first
     u8 away_act;              //      what she went off to do (Activity): her break shows it
     u8 look;                  //      her colours, picked in the mirror: 0 her own, else another egg's character + 1
-    u8 spare10[2];
+    u8 lamp;                  //      night light after she falls asleep at bedtime: 0 = 10 min, LAMP_OFF, 2 = 20, 3 = 30
+    u8 spare10;
     u32 check;                // FNV-1a over everything above
 };
 enum { SAVE_VERSION = 10, SAVE_SIZE = sizeof(Save), SAVE_V1_SIZE = 24, SAVE_V2_SIZE = 28, SAVE_V3_SIZE = 32,
@@ -318,6 +328,9 @@ struct Game {
     u8 petting, pet_cooling, wobbling;
     u8 away_pick;                         // which vignette the away screen shows (runtime only: not saved)
     u8 hint_pet, napped, press_item, set_row, battery, batt_known;   // battery: % from the PMU
+    u8 weather_kind;                             // Weather, as of weather_at (clock_ms); not saved
+    i8 temp_c;                                   // the air outside, with it
+    u32 weather_at;
     u8 plugged, plug_raw, plug_known;     // USB power (debounced: two equal samples), raw sample
     u32 unplug_at;                        // when the cable last came out (0 = never)
     u32 press_end, sleep_ms;
@@ -434,7 +447,12 @@ struct Game {
     // child's room (the settings stay readable at the parent's level)
     int screen_brightness() const {
         bool night = phase() == PH_NIGHT || bedtime() != BED_NONE;
-        return night && scene != SC_SETTINGS ? (brightness() / 5 < 12 ? 12 : brightness() / 5) : brightness();
+        int b = night && scene != SC_SETTINGS ? (brightness() / 5 < 12 ? 12 : brightness() / 5) : brightness();
+        if (lamp_on()) {                         // the night light's last third: slowly out
+            u32 fade = lamp_ms() / 3, left = lamp_ms() - scene_ms;
+            if (left < fade) b = 2 + (int)((u32)(b - 2) * left / fade);   // (255 x 30 min fits in 32 bits)
+        }
+        return b;
     }
     bool calm() const { return s.opts & OPT_CALM; }
     int recommended() const;                     // menu item her needs point at, -1 = none
@@ -450,6 +468,16 @@ struct Game {
     int stage() const;                           // Stage, from the care days
     int look() const { return s.look ? s.look - 1 : s.character; }   // whose colours she wears (the name stays hers)
     int years() const;                           // birthdays she has had (0 = unknown or none yet)
+    int fest() const;                            // Fest bits for today (0 without a trusted calendar)
+    int season() const;                          // Season, SEASON_NONE without a trusted calendar
+    int weather() const { return weather_kind && clock_ms - weather_at < WEATHER_MS ? weather_kind : W_NONE; }
+    void set_weather(int w, int temp = 15) {
+        if (w <= W_NONE || w >= W_COUNT) return;
+        weather_kind = (u8)w; temp_c = (i8)(temp < -60 ? -60 : temp > 60 ? 60 : temp); weather_at = clock_ms; dirty = 1;
+    }
+    bool cold() const { return weather() != W_NONE && temp_c <= COLD_C; }   // she puts her woolly hat on
+    u32 lamp_ms() const { return s.lamp == LAMP_OFF ? 0 : (s.lamp ? s.lamp : 1) * 600000u; }
+    bool lamp_on() const { return scene == SC_SLEEP && bed_locked() && scene_ms < lamp_ms(); }   // the night light
     int tricks() const;                          // tricks learned so far: 0..TRICKS
     bool quiet() const { return volume() == VOL_OFF || bedtime() != BED_NONE; }   // no sound: off, or bedtime
     u32 dark_after(u32 lit) const {              // idle_ms that leaves the screen lit `lit` ms more (the away one goes dark sooner)

@@ -984,6 +984,7 @@ void loop() {
     if (f & up::F_CLOCK) clock_set_local(game.wall_s);   // a parent set the date and time
     SECT(2);
     clock_poll(now);                          // WiFi time (and zone) sync, about twice a day
+    { int w, t; if (clock_weather(&w, &t)) { game.set_weather(w, t); Serial.printf("weather: %d, %d C\n", w, t); } }
     SECT(3);
     wifi_setup_poll(game, now, f);            // a parent adding a network from the toy
     SECT(4);

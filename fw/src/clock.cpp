@@ -133,9 +133,12 @@ bool clock_set_utc(uint32_t utc) {         // main task only (I2C)
 
 // ---- WiFi sync: a one-shot task per attempt, results handed over through a queue -----------
 
-struct Sync { uint32_t utc, at_ms; bool zone_ok; long offset; char zone[40]; int newest; };   // utc as of at_ms
-struct Job { bool want_zone; int n; WifiNet nets[WIFI_KNOWN_MAX]; };            // a copy for the task
+struct Sync { uint32_t utc, at_ms; bool zone_ok; long offset; char zone[40]; int newest;   // utc as of at_ms
+             bool pos_ok; int lat10, lon10; int weather, temp_c; };            // the town; its weather (0 = none)
+struct Job { bool want_zone, want_pos; int lat10, lon10; int n; WifiNet nets[WIFI_KNOWN_MAX]; };   // a copy for the task
 static QueueHandle_t results;
+static int weather, temp_c;                // the last reading, handed to the game once (clock_weather)
+static bool weather_new;
 static volatile bool running;
 static uint32_t next_ms = 3000;            // first try shortly after power-up
 
@@ -149,12 +152,27 @@ static void sync_task(void* arg) {
         for (int i = 0; i < 60 && !ntp_done(&r.utc); i++) delay(250);
         if (r.utc) r.at_ms = millis();
         ntp_stop();
-        if (job->want_zone) {              // the time zone of this internet connection
+        if (job->want_zone || job->want_pos) {   // the time zone and the town of this internet connection
             HTTPClient http;
             http.setTimeout(5000);
-            if (http.begin("http://ip-api.com/json/?fields=status,timezone,offset") && http.GET() == 200) {
+            if (http.begin("http://ip-api.com/json/?fields=status,timezone,offset,lat,lon") && http.GET() == 200) {
                 String body = http.getString();
-                r.zone_ok = tz::parse_location(body.c_str(), r.zone, sizeof r.zone, &r.offset);
+                if (job->want_zone) r.zone_ok = tz::parse_location(body.c_str(), r.zone, sizeof r.zone, &r.offset);
+                r.pos_ok = tz::parse_latlon(body.c_str(), &r.lat10, &r.lon10);
+            }
+            http.end();
+        }
+        int la = r.pos_ok ? r.lat10 : job->lat10, lo = r.pos_ok ? r.lon10 : job->lon10;
+        if (r.pos_ok || !job->want_pos) {  // the weather there (Open-Meteo, no key): the town, to ~10 km
+            HTTPClient http;
+            http.setTimeout(5000);
+            char url[160];
+            snprintf(url, sizeof url, "http://api.open-meteo.com/v1/forecast?latitude=%s%d.%d&longitude=%s%d.%d"
+                     "&current=weather_code,temperature_2m", la < 0 ? "-" : "", abs(la) / 10, abs(la) % 10,
+                     lo < 0 ? "-" : "", abs(lo) / 10, abs(lo) % 10);
+            if (http.begin(url) && http.GET() == 200) {
+                String body = http.getString();
+                if (!tz::parse_weather(body.c_str(), &r.weather, &r.temp_c)) r.weather = 0;
             }
             http.end();
         }
@@ -185,6 +203,8 @@ void clock_poll(uint32_t now_ms) {
             pick_zone();
             Serial.printf("time zone: %s (%s)\n", r.zone, rule);
         }
+        if (r.pos_ok) { nv->putInt("lat10", r.lat10); nv->putInt("lon10", r.lon10); }
+        if (r.weather) { weather = r.weather; temp_c = r.temp_c; weather_new = true; }
         if (r.utc) clock_set_utc(r.utc + (millis() - r.at_ms + 500) / 1000);   // + the seconds since NTP answered
         ota_seen(r.newest);                // the settings mark a waiting update
         next_ms = now_ms + (r.utc ? 12u * 3600000u : 30u * 60000u);   // twice a day, or retry soon
@@ -198,8 +218,19 @@ void clock_poll(uint32_t now_ms) {
     if (!job->n) { delete job; return; }   // no networks yet: the RTC and the parent set the time
     uint32_t today = rtc_now() / 86400, last = nv->getUInt("zday", 0);
     job->want_zone = !fixed_rule() && (!nv->getString("zrule", "").length() || today >= last + 7);
+    job->want_pos = !nv->isKey("lat10") || job->want_zone;   // the town: once, then with the weekly zone check
+    job->lat10 = nv->getInt("lat10", 0);
+    job->lon10 = nv->getInt("lon10", 0);
     running = true;
     if (xTaskCreatePinnedToCore(sync_task, "clock", 16384, job, 1, nullptr, 0) != pdPASS) { running = false; delete job; }
 }
 
 bool clock_busy() { return running; }
+
+bool clock_weather(int* w, int* t) {
+    if (!weather_new) return false;
+    weather_new = false;
+    *w = weather;
+    *t = temp_c;
+    return true;
+}

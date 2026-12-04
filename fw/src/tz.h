@@ -70,4 +70,38 @@ inline int32_t days_from_2000(int y, int m, int d) {
 
 enum : uint32_t { UNIX_2000 = 946684800u };   // 2000-01-01 00:00:00 UTC as a Unix time
 
+// ip-api's "lat"/"lon" (with fields=...,lat,lon): the internet connection's town, kept as tenths of a
+// degree (~10 km), all the weather needs and all that is ever sent on.
+inline bool parse_latlon(const char* json, int* lat10, int* lon10) {
+    if (!json || !strstr(json, "\"status\":\"success\"")) return false;
+    const char* a = strstr(json, "\"lat\":");
+    const char* o = strstr(json, "\"lon\":");
+    if (!a || !o) return false;
+    char* end = 0;
+    double la = strtod(a + 6, &end);
+    if (end == a + 6 || la < -90 || la > 90) return false;
+    double lo = strtod(o + 6, &end);
+    if (end == o + 6 || lo < -180 || lo > 180) return false;
+    *lat10 = (int)(la * 10 + (la < 0 ? -0.5 : 0.5));
+    *lon10 = (int)(lo * 10 + (lo < 0 ? -0.5 : 0.5));
+    return true;
+}
+
+// Open-Meteo's "current" block: the WMO weather code as the game's Weather (1 clear, 2 clouds, 3 rain,
+// 4 snow; a thunderstorm is rain to a child) and the temperature, rounded. False on anything else.
+inline bool parse_weather(const char* json, int* weather, int* temp_c) {
+    const char* cur = json ? strstr(json, "\"current\":{") : 0;   // (not "current_units")
+    const char* w = cur ? strstr(cur, "\"weather_code\":") : 0;
+    const char* t = cur ? strstr(cur, "\"temperature_2m\":") : 0;
+    if (!w || !t) return false;
+    char* end = 0;
+    long code = strtol(w + 15, &end, 10);
+    if (end == w + 15 || code < 0 || code > 99) return false;
+    double c = strtod(t + 17, &end);
+    if (end == t + 17 || c < -90 || c > 70) return false;
+    *weather = code <= 1 ? 1 : code <= 48 ? 2 : (code >= 71 && code <= 77) || code == 85 || code == 86 ? 4 : 3;
+    *temp_c = (int)(c + (c < 0 ? -0.5 : 0.5));
+    return true;
+}
+
 }  // namespace tz

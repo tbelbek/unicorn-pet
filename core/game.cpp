@@ -72,6 +72,7 @@ bool Game::load(const u8* data, u32 len) {
     tmp.old_r_asked = tmp.old_r_done = tmp.old_q_off = 0;
     if (tmp.away_act >= ACT_COUNT) tmp.away_act = ACT_NONE;   // (a cosmetic: never a reason to lose the save)
     if (tmp.look > 4) tmp.look = 0;        // (the same)
+    if (tmp.lamp > 3) tmp.lamp = 0;
     if (!(tmp.life_flags & LIFE_UTC_AWAY)) tmp.away_until = 0;   // a local-time deadline: count powered time
     tmp.version = SAVE_VERSION;
     if (tmp.accessory >= ACC_COUNT || (tmp.birth_flags & ~BIRTH_CHOSEN) || tmp.last_treat > TREAT_COUNT)
@@ -693,6 +694,50 @@ static u32 day_number(int y, int m, int d) {   // local days since 2000-01-01
     return n + CUM[m - 1] + (m > 2 && leap(y)) + d - 1;
 }
 
+// ---- the calendar's days: Turkish national and religious holidays, Swedish days, New Year -----
+
+static int wday_of(u32 day) { return (int)((day + 5) % 7); }   // 0 = Monday (2000-01-01 was a Saturday)
+
+static u32 easter(int y) {                 // Western Easter Sunday (Anonymous Gregorian algorithm)
+    int a = y % 19, b = y / 100, c = y % 100, d = b / 4, e = b % 4, f = (b + 8) / 25, g = (b - f + 1) / 3;
+    int h = (19 * a + b - d - g + 15) % 30, i = c / 4, k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7;
+    int m = (a + 11 * h + 22 * l) / 451, month = (h + l - 7 * m + 114) / 31, day = (h + l - 7 * m + 114) % 31 + 1;
+    return day_number(y, month, day);
+}
+
+// Ramazan and Kurban Bayrami move with the moon: Diyanet's dates (first day, days). Add a year as it is announced.
+static const struct { u16 y; u8 m, d, n; } BAYRAM[] = {{2026, 3, 20, 3}, {2026, 5, 27, 4}, {2027, 3, 9, 3}, {2027, 5, 16, 4}};
+
+int Game::fest() const {
+    Cal c = today();
+    if (!c.known) return 0;
+    int md = c.month * 100 + c.mday, f = 0;
+    u32 day = c.day;
+    if (md >= 1220 || md <= 106) f |= FEST_TREE;                          // the New Year tree (Swedes: till Epiphany)
+    if ((md == 1231 && c.minute >= 18 * 60) || (md == 101 && c.minute < 120)) f |= FEST_FIREWORKS;
+    u32 nov27 = day_number(c.year, 11, 27), advent = nov27 + (6 - wday_of(nov27) + 7) % 7;   // first Advent Sunday
+    if (day >= advent && day <= day_number(c.year, 12, 24)) f |= FEST_ADVENT;
+    if (md == 1213) f |= FEST_LUCIA;
+    if (md == 423 || md == 519 || md == 830 || md == 1029) f |= FEST_TR;   // Turkey's national days
+    if (md == 423) f |= FEST_CHILDREN;                                     // ... the children's one has balloons
+    u32 jun19 = day_number(c.year, 6, 19), eve = jun19 + (4 - wday_of(jun19) + 7) % 7;   // Midsommarafton: a Friday
+    if (day >= eve && day <= eve + 2) f |= FEST_MIDSUMMER | FEST_SE;
+    if (md == 606) f |= FEST_SE;                                           // Sweden's national day
+    u32 e = easter(c.year);
+    if (day + 3 >= e && day <= e + 1) f |= FEST_EASTER;                    // Maundy Thursday .. Easter Monday
+    if (md == 430 && c.minute >= 17 * 60) f |= FEST_VALBORG;               // Walpurgis: the evening bonfire
+    for (auto& b : BAYRAM)
+        if (b.y == c.year && day >= day_number(b.y, b.m, b.d) && day < day_number(b.y, b.m, b.d) + b.n) f |= FEST_BAYRAM;
+    return f;
+}
+
+int Game::season() const {
+    Cal c = today();
+    if (!c.known) return SEASON_NONE;
+    return c.month == 12 || c.month <= 2 ? SEASON_WINTER : c.month <= 5 ? SEASON_SPRING : c.month <= 8 ? SEASON_SUMMER
+         : SEASON_AUTUMN;
+}
+
 void Game::open_clock() {                  // start from what the clock says (or a plain guess)
     Cal c = calendar(wall_s ? wall_s : day_number(2026, 1, 1) * 86400u + 12 * 3600u);
     ed_year = c.year < 2024 ? 2024 : c.year > 2099 ? 2099 : c.year;
@@ -722,6 +767,11 @@ void Game::bed_input(int type, int x, int y) {   // bedtime page: changes apply 
     case BEDR_BED:  set_clock_min(T_BED, (clock_min(T_BED) + 1440 + step * 10) % 1440); touched(K_BEDTIME); break;
     case BEDR_WAKE: set_clock_min(T_WAKE, (clock_min(T_WAKE) + 1440 + step * 10) % 1440); touched(K_WAKE_WEEKDAY); break;
     case BEDR_WAKE_WE: set_clock_min(T_WAKE_WE, (clock_min(T_WAKE_WE) + 1440 + step * 10) % 1440); touched(K_WAKE_WEEKEND); break;
+    case BEDR_LAMP: {                      // 10 -> 20 -> 30 min -> off -> 10 (left half: the other way)
+        static const u8 NEXT[4] = {2, 0, 3, LAMP_OFF}, PREV[4] = {LAMP_OFF, 3, 0, 2};
+        s.lamp = (step < 0 ? PREV : NEXT)[s.lamp & 3];
+        break;
+    }
     case BEDR_BACK: set_page = 0; set_row = SET_SLEEP; break;
     }
     want_save = 1;
@@ -1902,7 +1952,8 @@ u32 Game::tick(u32 dt) {
                     scene == SC_GAME || scene == SC_LEAVE || scene == SC_RETURN || scene == SC_ASK ||
                     (scene == SC_SETTINGS && set_page == PG_WSESSION && wifi_stage > WST_OFF &&
                      wifi_stage < WST_OK) ||      // QR up or joining: stay lit; a result may go dark
-                    (scene == SC_SETTINGS && set_page == PG_UPDATE && update_busy());   // checking, downloading
+                    (scene == SC_SETTINGS && set_page == PG_UPDATE && update_busy()) ||   // checking, downloading
+                    lamp_on();                    // the night light: lit (and slowly dimming) a while after bedtime
         u32 off = scene == SC_AWAY ? AWAY_SCREEN_OFF_MS : SCREEN_OFF_MS;
         if (screen_on && !busy && idle_ms >= off) { screen_on = 0; visitor = 0; visit_due = 0; }
     }

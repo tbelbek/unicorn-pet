@@ -101,6 +101,7 @@ S = {
     "BED_RULE": {"tr": "UYKU KURALI", "en": "BEDTIME RULE", "es": "REGLA SUEÑO", "fr": "RÈGLE DODO", "de": "SCHLAFREGEL", "pt": "REGRA SONO", "it": "REGOLA SONNO", "ru": "РЕЖИМ СНА", "sv": "SOVREGEL", "id": "ATURAN TIDUR"},
     "BED_AT": {"tr": "YATMA", "en": "BEDTIME", "es": "A DORMIR", "fr": "COUCHER", "de": "BETTZEIT", "pt": "DORMIR", "it": "NANNA", "ru": "ОТБОЙ", "sv": "LÄGGDAGS", "id": "MULAI TIDUR"},
     "WAKE_AT": {"tr": "UYANMA · OKUL", "en": "WAKE · SCHOOL", "es": "DESPERTAR · COLE", "fr": "LEVER · ÉCOLE", "de": "WECKEN · SCHULE", "pt": "ACORDAR · ESCOLA", "it": "SVEGLIA · SCUOLA", "ru": "ПОДЪЁМ · ШКОЛА", "sv": "VAKNA · SKOLA", "id": "BANGUN · SEKOLAH"},
+    "LAMP": {"tr": "GECE LAMBASI", "en": "NIGHT LIGHT", "es": "LUZ NOCTURNA", "fr": "VEILLEUSE", "de": "NACHTLICHT", "pt": "LUZ NOTURNA", "it": "LUCE NOTTURNA", "ru": "НОЧНИК", "sv": "NATTLAMPA", "id": "LAMPU TIDUR"},
     "WAKE_WE": {"tr": "UYANMA · TATİL", "en": "WAKE · WEEKEND", "es": "DESPERTAR · FINDE", "fr": "LEVER · WEEK-END", "de": "WECKEN · FREI", "pt": "ACORDAR · FOLGA", "it": "SVEGLIA · FESTA", "ru": "ПОДЪЁМ · ВЫХОДНОЙ", "sv": "VAKNA · LEDIG", "id": "BANGUN · LIBUR"},
     "ROUTINE_ROW": {"tr": "GÜNLÜK RUTİN", "en": "ROUTINE", "es": "RUTINA", "fr": "ROUTINE", "de": "TAGESABLAUF", "pt": "ROTINA", "it": "ROUTINE", "ru": "РАСПОРЯДОК", "sv": "RUTINER", "id": "RUTINITAS"},
     "QUESTIONS": {"tr": "SORULAR", "en": "QUESTIONS", "es": "PREGUNTAS", "fr": "QUESTIONS", "de": "FRAGEN", "pt": "PERGUNTAS", "it": "DOMANDE", "ru": "ВОПРОСЫ", "sv": "FRÅGOR", "id": "PERTANYAAN"},
