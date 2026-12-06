@@ -50,6 +50,7 @@ bool Game::load(const u8* data, u32 len) {
     u32 size = data[0] == 1 ? SAVE_V1_SIZE : data[0] == 2 ? SAVE_V2_SIZE : data[0] == 3 ? SAVE_V3_SIZE
              : data[0] == 4 ? SAVE_V4_SIZE : data[0] == 5 ? SAVE_V5_SIZE : data[0] == 6 ? SAVE_V6_SIZE
              : data[0] == 7 ? SAVE_V7_SIZE : data[0] == 8 ? SAVE_V8_SIZE : data[0] == 9 ? SAVE_V9_SIZE : data[0] == 10 ? SAVE_V10_SIZE
+             : data[0] == 11 ? SAVE_V11_SIZE
              : data[0] == SAVE_VERSION ? SAVE_SIZE : 0;
     if (!size || len < size) return false;
     u32 check;
@@ -74,6 +75,8 @@ bool Game::load(const u8* data, u32 len) {
     if (tmp.away_act >= ACT_COUNT) tmp.away_act = ACT_NONE;   // (a cosmetic: never a reason to lose the save)
     if (tmp.look > 4) tmp.look = 0;        // (the same)
     if (tmp.lamp > 3) tmp.lamp = 0;
+    if (tmp.kid_bday && kid_date(2000 + (tmp.kid_bday >> 9), tmp.kid_bday >> 5 & 15, tmp.kid_bday & 31) != tmp.kid_bday)
+        tmp.kid_bday = 0;                  // (not a real day: no party, the page can send it again)
     if (!(tmp.life_flags & LIFE_UTC_AWAY)) tmp.away_until = 0;   // a local-time deadline: count powered time
     tmp.version = SAVE_VERSION;
     if (tmp.accessory >= ACC_COUNT || (tmp.birth_flags & ~BIRTH_CHOSEN) || tmp.last_treat > TREAT_COUNT)
@@ -84,7 +87,7 @@ bool Game::load(const u8* data, u32 len) {
     if (tmp.bed10 >= 144 || tmp.wake10 >= 144 || tmp.tricks_seen > TRICKS || tmp.lang >= LANG_COUNT) return false;
     for (int t = 0; t < 3; t++) if ((tmp.min_ones >> 4 * t & 15) > 9) return false;
     if (tmp.min_ones >> 12 || tmp.wake_we10 >= 144 || tmp.r_asked >> Q_COUNT || tmp.r_done >> (Q_COUNT + 1) || tmp.q_off >> Q_COUNT ||
-        tmp.cfg_dirty >> K_COUNT) return false;
+        tmp.cfg_dirty >> 16) return false;
     for (int i = 0; i < 13 + (int)(sizeof tmp.r_ans_x / 2); i++) {   // the 12 slots, Q_BATH's, the newer ones'
         u16 a = i < 12 ? tmp.r_ans[i] : i == 12 ? tmp.r_ans_bath : tmp.r_ans_x[i - 13];
         if (a >> 11 > ANS_TAP_NO || (a & 2047) >= 1440) return false;
@@ -167,7 +170,7 @@ static const u8 VOICE_OF[SFX_COUNT] = {
     V_NONE, V_NONE, V_HELLO, V_YUM, V_PLAY, V_BATH, V_SLEEPY, V_AWAKE, V_TIRED,   // NONE TAP HATCH .. REFUSE
     V_NONE, V_GIGGLE, V_NONE, V_YAY, V_BYE, V_NONE, V_HELLO,                      // INFO PET POP CHEER BYE KNOCK HELLO
     V_NONE, V_NONE, V_NONE, V_NONE, V_NONE, V_PRETTY, V_NONE, V_REST,              // NOTE1-3 CHOOSE LAND DRESS ECHO CHARGE
-    V_NONE, V_NONE, V_NONE};                                                        // the songs, SAY
+    V_NONE, V_NONE, V_NONE, V_NONE};                                                // the songs, SAY
 enum { VOICE_GAP_MS = 1500, VOICE_REPEAT_MS = 8000 };   // never over each other; the same line not again soon
 
 void Game::cue(int id, int line) {
@@ -294,6 +297,28 @@ int Game::tricks() const {
     return n;
 }
 
+u16 kid_date(int year, int month, int day) {
+    static const u8 DAYS[12] = {31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    bool leap = year % 4 == 0 && (year % 100 || year % 400 == 0);
+    if (year < 2000 || year > 2127 || month < 1 || month > 12 || day < 1 || day > DAYS[month - 1] ||
+        (month == 2 && day == 29 && !leap)) return 0;
+    return (u16)((year - 2000) << 9 | month << 5 | day);
+}
+
+bool Game::kid_birthday() const {          // today is the child's birthday (29 February: the 28th in other years)
+    Cal c = today();
+    if (!c.known || !s.kid_bday || (s.kid_bday >> 9) + 2000 > c.year) return false;
+    int m = s.kid_bday >> 5 & 15, d = s.kid_bday & 31;
+    bool leap = c.year % 4 == 0 && (c.year % 100 || c.year % 400 == 0);
+    if (m == 2 && d == 29 && !leap) d = 28;
+    return c.month == m && c.mday == d;
+}
+
+int Game::kid_age() const {
+    Cal c = today();
+    return c.known && s.kid_bday ? c.year - 2000 - (s.kid_bday >> 9) : 0;
+}
+
 int Game::years() const {
     Cal h = calendar(s.hatch_day * 86400u);
     return h.known && s.party_year + 2000 > h.year ? s.party_year + 2000 - h.year : 0;
@@ -312,6 +337,17 @@ void Game::check_life() {
         want_save = 1;
     }
     u8 kind = PARTY_NONE, arg = 0;
+    if (kid_birthday() && s.kid_year != c.year - 2000 && screen_on && !bedtime()) {   // the child's day comes first
+        s.kid_year = (u8)(c.year - 2000);
+        party = PARTY_KID;
+        party_arg = 0;                     // 1 once she has said it, after the song
+        party_end = clock_ms + KID_PARTY_MS;
+        idle_act = IDLE_NONE;
+        want_save = 1;
+        cue(SFX_SONG_BIRTHDAY);
+        burst(P_CONFETTI, SCREEN_W / 2 + pet_x, 150, 8);
+        return;
+    }
     if (c.known && s.seen_day && c.day >= s.seen_day + REUNION_DAYS) {
         kind = PARTY_REUNION;
         for (int i = 0; i < NSTATS; i++) if (s.stat[i] < REUNION_NEED) s.stat[i] = REUNION_NEED;   // a gift
@@ -722,7 +758,7 @@ static const struct { u16 y; u8 m, d, n; } BAYRAM[] = {{2026, 3, 20, 3}, {2026, 
 
 int Game::song() const {                   // the first day of a bayram, Midsommarafton
     Cal c = today();
-    if (!c.known) return SFX_NONE;
+    if (!c.known || kid_birthday()) return SFX_NONE;   // the child's birthday has its own song
     u32 jun19 = day_number(c.year, 6, 19);
     if (c.day == jun19 + (4 - wday_of(jun19) + 7) % 7) return SFX_SONG_MIDSUMMER;
     for (auto& b : BAYRAM) if (b.y == c.year && c.day == day_number(b.y, b.m, b.d)) return SFX_SONG_BAYRAM;
@@ -1861,6 +1897,11 @@ void Game::step() {
             changed = true;
         }
         if (petting && due(pet_react_end)) { petting = 0; changed = true; }
+        if (party == PARTY_KID && !party_arg && clock_ms + KID_PARTY_MS - party_end >= KID_SONG_MS) {
+            party_arg = 1;                 // the song is over: she wishes the child a happy birthday
+            cue(SFX_CHEER, V_KID_BDAY);
+            burst(P_CONFETTI, SCREEN_W / 2 + pet_x, 150, 8);
+        }
         if (party && due(party_end)) party = 0;
         check_life();
         if (party) changed = true;
@@ -2828,6 +2869,7 @@ Settings Game::settings() const {
     t.v[K_BREAK_MIN] = (u16)(break_ms() / 60000);
     t.v[K_CALM] = calm();
     t.v[K_SHAKE] = !(s.opts & OPT_NO_SHAKE);
+    t.v[K_KID_BDAY] = s.kid_bday;
     t.tv_day = s.tv_day;
     return t;
 }
@@ -2846,10 +2888,10 @@ void Game::settings_synced(const SyncMark& sent) {   // the page has these: clea
     if (s.cfg_dirty != was) want_save = 1;   // (on USB power a sync comes every minute: no save for nothing)
 }
 
-Settings merge_settings(const Settings& mine, u16 dirty, const Settings& page, u16 present) {
-    static const u16 LO[K_COUNT] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0};
+Settings merge_settings(const Settings& mine, u16 dirty, const Settings& page, u32 present) {
+    static const u16 LO[K_COUNT] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0};
     static const u16 HI[K_COUNT] = {1, 0xFFFF, 1439, 1439, 1439, 1, HOL_MAX, 1, LANG_COUNT - 1, VOL_OFF,
-                                    255, 240, 240, 1, 1, (1 << (Q_COUNT - 16)) - 1};
+                                    255, 240, 240, 1, 1, (1 << (Q_COUNT - 16)) - 1, 0xFFFF};
     Settings out = mine;
     for (int k = 0; k < K_COUNT; k++) {
         if (!(present >> k & 1) || (dirty >> k & 1) || page.v[k] < LO[k] || page.v[k] > HI[k]) continue;
@@ -2863,6 +2905,8 @@ Settings merge_settings(const Settings& mine, u16 dirty, const Settings& page, u
             }
         }
         if (k == K_TV_TEST) out.tv_day = page.tv_day;
+        u16 b = page.v[k];
+        if (k == K_KID_BDAY && b && kid_date(2000 + (b >> 9), b >> 5 & 15, b & 31) != b) continue;   // not a real day
         out.v[k] = page.v[k];
     }
     return out;
@@ -2870,7 +2914,7 @@ Settings merge_settings(const Settings& mine, u16 dirty, const Settings& page, u
 
 // A page config newer than (well, other than) the one the settings are based on: the toy's own changes
 // since the last sync keep their value (the person holding the toy is right there).
-void Game::apply_settings(u32 rev, const Settings& page, u16 present) {
+void Game::apply_settings(u32 rev, const Settings& page, u32 present) {
     if (rev == s.cfg_rev) return;
     Settings m = merge_settings(settings(), s.cfg_dirty, page, present);
     auto opt = [&](u8 bit, bool on) { s.opts = (u8)(on ? s.opts | bit : s.opts & ~bit); };
@@ -2893,6 +2937,7 @@ void Game::apply_settings(u32 rev, const Settings& page, u16 present) {
     s.break_min = (u8)m.v[K_BREAK_MIN];
     opt(OPT_CALM, m.v[K_CALM]);
     opt(OPT_NO_SHAKE, !m.v[K_SHAKE]);
+    s.kid_bday = m.v[K_KID_BDAY];
     routine_check();                       // switched off, muted, that question off or bedtime from the page
     s.cfg_rev = rev;
     want_save = 1;
@@ -2905,6 +2950,7 @@ int name_line(int sfx, int line) {
     case V_AWAKE:   return NL_AWAKE;
     case V_MORNING: return NL_MORNING;
     case V_MISSED:  return NL_MISSED;
+    case V_KID_BDAY: return NL_KID_BDAY;
     case V_HELLO:   return sfx == SFX_HELLO ? NL_BACK : NL_HELLO;   // back from her friends, or just hello
     default:        return -1;
     }

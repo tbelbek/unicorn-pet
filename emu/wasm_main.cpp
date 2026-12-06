@@ -130,7 +130,7 @@ static Settings SET;
 API(up_settings_buf) u16* up_settings_buf() { return SET.v; }   // v[K_COUNT], hol[HOL_MAX][2], then tv_day
 API(up_settings_count) int up_settings_count() { return K_COUNT; }
 API(up_get_settings) void up_get_settings() { SET = G.settings(); }
-API(up_apply_settings) void up_apply_settings(u32 rev, int present) { G.apply_settings(rev, SET, (u16)present); }
+API(up_apply_settings) void up_apply_settings(u32 rev, int present) { G.apply_settings(rev, SET, (u32)present); }
 API(up_cfg_rev) u32 up_cfg_rev() { return G.s.cfg_rev; }
 API(up_cfg_dirty) int up_cfg_dirty() { return G.s.cfg_dirty; }
 static SyncMark MARK;                    // what the sync in flight carries (one at a time)

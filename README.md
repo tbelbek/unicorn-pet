@@ -100,6 +100,11 @@ night costs nothing.
   clock knows). On the first visit on or after the anniversary there is a 4 s party with a cake
   and a candle for each year (up to five). After a long absence there is one party, never a
   backlog. A 29 February birthday is celebrated on the 28th in other years.
+- **The child's birthday:** set on the parent page (Oyuncak, a date; empty = none; it lives in the
+  listener's state, never in this repository). On that day only, the first quiet moment at home
+  awake (not at bedtime), she throws a 16 s party: a cake with a candle per year the child turns,
+  confetti, Happy Birthday as a square-wave tune, then "İyi ki doğdun!" (with the child's name when
+  the name pack is there). Once a year; the holiday song gives way to it that day.
 - **Long gaps:** after a week or more without care she greets you with "ÖZLEDİM!" and her needs
   are topped up to 80%: a welcome, never a reproach.
 - **Left alone:** while the screen is dark her needs never drop below 15%. She is peckish in the

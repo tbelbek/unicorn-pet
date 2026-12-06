@@ -76,6 +76,9 @@ LINES = {
     "PRETTY": ["Çok güzel oldum!", "I look so pretty!", "¡Qué bonita estoy!", "Je suis trop jolie !",
                "Bin ich hübsch!", "Fiquei linda!", "Come sono carina!", "Какая я красивая!", "Vad fin jag är!",
                "Aku cantik sekali!"],
+    "KID_BDAY": ["İyi ki doğdun!", "Happy birthday!", "¡Feliz cumpleaños!", "Joyeux anniversaire !",
+                 "Alles Gute zum Geburtstag!", "Feliz aniversário!", "Buon compleanno!", "С днём рождения!",
+                 "Grattis på födelsedagen!", "Selamat ulang tahun!"],   # the child's birthday, after the song
 }
 KEYS = list(LINES)
 assert all(len(v) == len(LANGS) for v in LINES.values())
@@ -106,6 +109,10 @@ PERSONAL = {
                  "{name}, tu m'as tellement manqué !", "{name}, ich hab dich so vermisst!", "{name}, senti muito a sua falta!",
                  "{name}, mi sei mancata tantissimo!", "{name}, я так по тебе скучала!", "{name}, jag har saknat dig så!",
                  "{name}, aku kangen banget!"],
+    "KID_BDAY_N": ["İyi ki doğdun {name}!", "Happy birthday, {name}!", "¡Feliz cumpleaños, {name}!",
+                   "Joyeux anniversaire, {name} !", "Alles Gute zum Geburtstag, {name}!", "Feliz aniversário, {name}!",
+                   "Buon compleanno, {name}!", "С днём рождения, {name}!", "Grattis på födelsedagen, {name}!",
+                   "Selamat ulang tahun, {name}!"],
 }
 PKEYS = list(PERSONAL)
 assert all(len(v) == len(LANGS) for v in PERSONAL.values())

@@ -29,6 +29,7 @@ DEFAULTS = {  # the toy's own defaults (core/unicorn.h); its first report replac
     "routines": True, "questions": {k: True for k in QKEYS}, "wake_weekday": "07:00", "wake_weekend": "08:00",
     "bedtime": "19:30", "holiday": False, "holiday_ranges": [], "tv_test": False, "tv_test_since": "",
     "lang": "tr", "volume": 0, "brightness": 180, "play_min": 10, "break_min": 30, "calm": False, "shake": True,
+    "kid_bday": "",  # the child's birthday (YYYY-MM-DD): a party on the toy that day; kept here only, never in the repo
 }
 TV_TEST_DAYS = 7
 REV_MAX = 2**32 - 1  # the toy keeps rev as a uint32 (and refuses a config with a bigger one)
@@ -61,7 +62,7 @@ def _valid(k, v):
                 and date.fromisoformat(r[0]) <= date.fromisoformat(r[1]) for r in v)
         except (TypeError, ValueError):
             return False
-    if k == "tv_test_since":
+    if k in ("tv_test_since", "kid_bday"):
         return v == "" or _is_date(v)
     if k == "lang":
         return v in LANGS
@@ -452,6 +453,7 @@ def tab_oyuncak(state):
 <label>Parlaklık <input type="range" name="brightness" min="1" max="255" value="{E(str(s["brightness"]))}"></label>
 <label>Oyun süresi (dk) <input type="number" name="play_min" min="1" max="240" value="{E(str(s["play_min"]))}"></label>
 <label>Mola (dk) <input type="number" name="break_min" min="1" max="240" value="{E(str(s["break_min"]))}"></label>
+<label>Çocuğun doğum günü <input type="date" name="kid_bday" value="{E(s.get("kid_bday", ""))}"></label>
 {_check("calm", s["calm"], "Sakin mod")}{_check("shake", s["shake"], "Sallama")}</div><button>Kaydet</button></form>
 <h2>Durum</h2><div class="card">{"".join(f"<label>{k} <span>{E(str(v))}</span></label>" for k, v in info)}</div>'''
 
@@ -470,7 +472,8 @@ def form_patch(form, state):
             nums = {k: int(f.get(k, "")) for k in ("volume", "brightness", "play_min", "break_min")}
         except ValueError:
             raise ValueError("sayı bekleniyordu")
-        return {"lang": f.get("lang", ""), **nums, "calm": on("calm"), "shake": on("shake")}
+        return {"lang": f.get("lang", ""), **nums, "calm": on("calm"), "shake": on("shake"),
+                "kid_bday": f.get("kid_bday", "")}  # empty clears it (sent as "", not left out)
     if tab == "tv":
         if f.get("tv_test") == "on":
             return {"tv_test": True, "tv_test_since": date.today().isoformat()}

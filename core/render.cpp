@@ -1496,17 +1496,16 @@ static void scene_dress(const Game& g) {
 }
 
 // birthday cake: two tiers, icing, a candle per birthday (up to five), flickering flames
-static void cake(const Game& g, int cx, int base) {
+static void cake(const Game& g, int cx, int base, int candles) {
     u32 t = g.clock_ms + g.acc_ms;
     static const u16 COLS[9] = {rgb(0x5B, 0x2A, 0x86), rgb(0xFF, 0x8F, 0xB8), rgb(0xE8, 0x6A, 0x9A),
                                 rgb(0xFF, 0xF0, 0xF6), rgb(0xC9, 0xB8, 0xFF), YELLOW, RAINBOW[3], RAINBOW[4], RAINBOW[0]};
     int x0 = cx - 50, y0 = base - 64;      // 25 x 17 on a 4 px grid, the plate on the table
     art(CAKE, 17, "oabcpygur", COLS, x0, y0, 4);
-    int n = g.years();
-    n = n < 1 ? 1 : n > 5 ? 5 : n;
+    int n = candles < 1 ? 1 : candles > 9 ? 9 : candles, gap = n > 5 ? 5 : 8;   // more than five: closer together
     static const u16 FIRE[2] = {rgb(0xFF, 0x9F, 0x43), YELLOW};
     for (int i = 0; i < n; i++) {          // candles on the top tier, a flickering flame each
-        int x = cx - 4 + (i * 2 - (n - 1)) * 8;
+        int x = cx - 4 + (i * 2 - (n - 1)) * gap;
         fill(x - 4, y0 - 16, x, y0, RAINBOW[(i * 2) % 7]);   // two-tone, like a twisted candle
         fill(x, y0 - 16, x + 4, y0, INK);
         art(FLAME[(t / 120 + i) & 1], 4, "oy", FIRE, x - 6, y0 - 32, 4);
@@ -1727,10 +1726,12 @@ static void scene_home(const Game& g) {
         icon_bubble(side_x(g) + P(g.facing < 0 ? 40 : 200), side_y(g) + P(6), IC_HEART,
                     g.s.last_treat ? treats[g.s.last_treat - 1] : -1);
     }
-    if (g.party == PARTY_BIRTHDAY) cake(g, g.facing < 0 ? SCREEN_W - 86 : 86, 344);
+    if (g.party == PARTY_BIRTHDAY || g.party == PARTY_KID)   // her years, or how old the child turns
+        cake(g, g.facing < 0 ? SCREEN_W - 86 : 86, 344, g.party == PARTY_KID ? g.kid_age() : g.years());
     if (g.party) {
         static const short MILE[MILESTONES] = {S_GREW, S_GREW, S_GREW, S_ONE_YEAR};
         const char* says = g.party == PARTY_REUNION ? T(S_MISSED) : g.party == PARTY_BIRTHDAY ? T(S_BIRTHDAY)
+                         : g.party == PARTY_KID ? T(S_KID_BDAY)
                          : T(MILE[g.party_arg]);
         bubble(side_x(g) + P(g.facing < 0 ? 40 : 200), 48, says);   // up top, clear of her head
     }

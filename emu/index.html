@@ -675,6 +675,7 @@ const SKEYS = ["routines", "questions", "wake_weekday", "wake_weekend", "bedtime
                "tv_test", "lang", "volume", "brightness", "play_min", "break_min", "calm", "shake"];
 const LANG_CODES = ["tr", "en", "es", "fr", "de", "pt", "it", "ru", "sv", "id"], HOL_MAX = 4;
 const Q2 = SKEYS.length;                                  // K_QUESTIONS2: the questions from bit 16 on
+const KID = Q2 + 1;                                       // K_KID_BDAY: (year - 2000) << 9 | month << 5 | day, 0 = none
 const BOOL_KEYS = new Set(["routines", "holiday", "tv_test", "calm", "shake"]), TIME_KEYS = new Set(["wake_weekday", "wake_weekend", "bedtime"]);
 const DAY0 = Date.UTC(2000, 0, 1), dayIso = (d) => new Date(DAY0 + d * 86400000).toISOString().slice(0, 10);
 const isoDay = (s) => Math.round((Date.parse(s + "T00:00:00Z") - DAY0) / 86400000);
@@ -689,6 +690,8 @@ function toySettings() {                                  // the core's Settings
     else out[k] = BOOL_KEYS.has(k) ? !!v : TIME_KEYS.has(k) ? hhmm(v) : k === "lang" ? LANG_CODES[v] : v;
   });
   out.tv_test_since = w.up_tv_day() ? dayIso(w.up_tv_day()) : "";
+  const b = a[KID], p2 = (n) => String(n).padStart(2, "0");
+  out.kid_bday = b ? `${2000 + (b >> 9)}-${p2(b >> 5 & 15)}-${p2(b & 31)}` : "";
   return out;
 }
 function applyPage(rev, js) {                             // the page's JSON into the core (it checks every value)
@@ -696,6 +699,11 @@ function applyPage(rev, js) {                             // the page's JSON int
   const K = w.up_settings_count(), a = new Uint16Array(w.memory.buffer, w.up_settings_buf(), K + HOL_MAX * 2 + 1);
   let present = 0;
   if (typeof js.tv_test_since === "string") a[K + HOL_MAX * 2] = js.tv_test_since ? isoDay(js.tv_test_since) : 0;
+  if (typeof js.kid_bday === "string") {                  // the core refuses a day that is not real
+    const m = /^(\d{4})-(\d\d)-(\d\d)$/.exec(js.kid_bday);
+    if (!js.kid_bday) { a[KID] = 0; present |= 1 << KID; }
+    else if (m && +m[1] >= 2000 && +m[1] < 2128) { a[KID] = (+m[1] - 2000) << 9 | +m[2] << 5 | +m[3]; present |= 1 << KID; }
+  }
   SKEYS.forEach((k, i) => {
     if (!(k in js)) return;
     const v = js[k];

@@ -172,6 +172,22 @@ class Sync(unittest.TestCase):
         self.assertEqual(s["rev"], 2)
         self.assertIsNone(P.config_for(s, 2))
 
+    def test_kid_birthday_set_on_the_page_only(self):
+        s = P.new_state()  # (a made-up date: the real one is only ever typed on the parent page)
+        for bad in ("2021-02-29", "19-06-2019", "2019-6-19", 20190619):
+            with self.assertRaises(ValueError):
+                P.page_change(s, {"kid_bday": bad})
+        self.assertTrue(P.page_change(s, {"kid_bday": "2019-06-19"}))
+        got = P.config_for(s, 0)
+        self.assertEqual(got["settings"]["kid_bday"], "2019-06-19")
+        self.toy(s, got["rev"], kid_bday="2019-06-19")  # the toy reports it back unchanged: settled
+        self.assertIsNone(P.config_for(s, got["rev"]), "no new rev for an echo")
+        patch = P.form_patch({"_tab": ["oyuncak"], "lang": ["tr"], "volume": ["0"], "brightness": ["180"],
+                              "play_min": ["10"], "break_min": ["30"], "kid_bday": [""]}, s)
+        self.assertEqual(patch["kid_bday"], "", "an empty field clears it (sent, not left out)")
+        self.assertTrue(P.page_change(s, patch))
+        self.assertEqual(P.config_for(s, got["rev"])["settings"]["kid_bday"], "")
+
     def test_conflict_toy_wins_per_key(self):
         s = P.new_state()
         P.page_change(s, {"volume": 1, "brightness": 90})

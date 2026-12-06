@@ -62,7 +62,7 @@ toy's tiny settings screen also sets. Tabs, in Turkish (the parent's language), 
   optional date ranges; the weekly table (which question was asked, the answer yes/no/unclear/✔/✖, stars).
 - **Günlük**: the "what made you happy" entries by date with transcript and an audio player; delete an entry.
 - **TV**: test mode on/off; the labelling list (this is the /tv page) with accuracy and confusion.
-- **Oyuncak**: language, volume, brightness, play limit, break length, calm mode, shake; read-only: last
+- **Oyuncak**: language, volume, brightness, play limit, break length, calm mode, shake, the child's birthday; read-only: last
   seen, battery %, charging, firmware version, update available (the update itself stays on the toy).
 
 Sync — the toy is the owner of its state, the page is a remote control:
@@ -74,7 +74,7 @@ Sync — the toy is the owner of its state, the page is a remote control:
 ("HH:MM", any minute: the toy keeps the minute; its own screen steps by 10), `holiday` (bool), `holiday_ranges` ([["YYYY-MM-DD","YYYY-MM-DD"]]), `tv_test` (bool), `tv_test_since`
 ("YYYY-MM-DD", or ""; the page sets it to today when it turns test mode on; the toy keeps that date, however late
 the config reaches it, and ends test mode 7 days after it, at once if those are already over), `lang`
-(tr|en|…), `volume` (0 normal,1 low,2 off), `brightness` (1-255), `play_min`, `break_min`, `calm`, `shake` (bool).
+(tr|en|…), `volume` (0 normal,1 low,2 off), `brightness` (1-255), `play_min`, `break_min`, `calm`, `shake` (bool), `kid_bday` (the child's birthday, `YYYY-MM-DD` or `""` for none: a party on the toy that day; the toy reports it back but never changes it).
 Every change on either side bumps `rev`; the toy applies a newer page config when it connects and posts
 its full state after any connection, so a change made on the toy's own screen shows up on the page next time.
 On a conflict (both changed since the last sync) the toy's own change wins for that key (the person holding

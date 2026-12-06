@@ -30,7 +30,7 @@ struct Snap {                              // the core's state for /v1/status, r
     int love;                              // ANNE BABA presses, settled (20 s after the last), -1 not yet known
     bool plugged, valid;
 };
-struct Result { uint8_t kind, answer; uint16_t present; uint32_t rev; Settings page; SyncMark mark; };
+struct Result { uint8_t kind, answer; uint32_t present; uint32_t rev; Settings page; SyncMark mark; };
 enum { R_ANSWER, R_CONFIG, R_SYNCED };
 struct Job { volatile bool full; int question, kind; uint32_t len, local_s; uint8_t* wav; };
 
@@ -183,35 +183,41 @@ static int minutes_of(const char* s) {
 }
 
 // The page's settings over mine (merge_settings() in the core decides what wins); present: the keys it sent.
-static bool parse_config(const String& body, Settings* page, u16* present, u32* rev) {
+static bool parse_config(const String& body, Settings* page, u32* present, u32* rev) {
     JsonDocument doc;
     if (deserializeJson(doc, body) || !doc["rev"].is<uint32_t>()) return false;
     *rev = doc["rev"];
     JsonObjectConst s = doc["settings"];
     *present = 0;
     auto flag = [&](int k, const char* key) {
-        if (s[key].is<bool>()) { page->v[k] = s[key].as<bool>(); *present |= 1 << k; }
+        if (s[key].is<bool>()) { page->v[k] = s[key].as<bool>(); *present |= 1u << k; }
     };
     auto number = [&](int k, const char* key) {
-        if (s[key].is<int>()) { int v = s[key]; if (v >= 0 && v <= 65535) { page->v[k] = (u16)v; *present |= 1 << k; } }
+        if (s[key].is<int>()) { int v = s[key]; if (v >= 0 && v <= 65535) { page->v[k] = (u16)v; *present |= 1u << k; } }
     };
     auto clock = [&](int k, const char* key) {
         int m = minutes_of(s[key] | "");
-        if (m >= 0) { page->v[k] = (u16)m; *present |= 1 << k; }
+        if (m >= 0) { page->v[k] = (u16)m; *present |= 1u << k; }
     };
     flag(K_ROUTINES, "routines"); flag(K_HOLIDAY, "holiday"); flag(K_TV_TEST, "tv_test");
     flag(K_CALM, "calm"); flag(K_SHAKE, "shake");
     clock(K_WAKE_WEEKDAY, "wake_weekday"); clock(K_WAKE_WEEKEND, "wake_weekend"); clock(K_BEDTIME, "bedtime");
     number(K_VOLUME, "volume"); number(K_BRIGHTNESS, "brightness"); number(K_PLAY_MIN, "play_min"); number(K_BREAK_MIN, "break_min");
     const char* lang = s["lang"] | "";
-    for (int l = 0; l < LANG_COUNT; l++) if (!strcmp(lang, LANG_CODE[l])) { page->v[K_LANG] = (u16)l; *present |= 1 << K_LANG; }
+    for (int l = 0; l < LANG_COUNT; l++) if (!strcmp(lang, LANG_CODE[l])) { page->v[K_LANG] = (u16)l; *present |= 1u << K_LANG; }
     JsonObjectConst q = s["questions"];
     if (!q.isNull()) {                     // partial is fine: missing questions keep their state
         for (int k = 0; k < Q_COUNT; k++) {
             u16& v = page->v[k < 16 ? K_QUESTIONS : K_QUESTIONS2];   // 16 questions a key
             if (q[Q_KEY[k]].is<bool>()) v = (u16)(q[Q_KEY[k]] ? v | 1 << (k & 15) : v & ~(1 << (k & 15)));
         }
-        *present |= 1 << K_QUESTIONS | 1 << K_QUESTIONS2;
+        *present |= 1u << K_QUESTIONS | 1u << K_QUESTIONS2;
+    }
+    if (s["kid_bday"].is<const char*>()) {   // the child's birthday, "YYYY-MM-DD" or "" (none); never logged
+        const char* b = s["kid_bday"];
+        int y, m, d;
+        u16 v = !*b ? 0 : sscanf(b, "%4d-%2d-%2d", &y, &m, &d) == 3 ? kid_date(y, m, d) : 0;
+        if (!*b || v) { page->v[K_KID_BDAY] = v; *present |= 1u << K_KID_BDAY; }
     }
     if (s["tv_test_since"].is<const char*>()) page->tv_day = (u16)day_of(s["tv_test_since"]);   // "" -> 0: today
     JsonArrayConst hr = s["holiday_ranges"];
@@ -222,7 +228,7 @@ static bool parse_config(const String& body, Settings* page, u16* present, u32* 
             n++;
         }
         page->v[K_HOLIDAY_RANGES] = (u16)n;
-        *present |= 1 << K_HOLIDAY_RANGES;   // (a bad range is refused by merge_settings)
+        *present |= 1u << K_HOLIDAY_RANGES;   // (a bad range is refused by merge_settings)
     }
     return true;
 }
@@ -251,6 +257,9 @@ static String status_json(const Snap& sn, const Settings& st, u32 rev) {
     s["volume"] = st.v[K_VOLUME]; s["brightness"] = st.v[K_BRIGHTNESS];
     s["play_min"] = st.v[K_PLAY_MIN]; s["break_min"] = st.v[K_BREAK_MIN];
     s["calm"] = st.v[K_CALM] != 0; s["shake"] = st.v[K_SHAKE] != 0;
+    u16 kb = st.v[K_KID_BDAY];             // reported back unchanged: the toy never edits it
+    if (kb) { snprintf(t, sizeof t, "%04d-%02d-%02d", 2000 + (kb >> 9), kb >> 5 & 15, kb & 31); s["kid_bday"] = t; }
+    else s["kid_bday"] = "";
     if (sn.love >= 0) doc["love"] = sn.love;   // the listener sends new presses to the parents' Telegram
     doc["battery"] = sn.battery; doc["plugged"] = sn.plugged; doc["fw"] = sn.fw; doc["update"] = sn.update;
     JsonObject day = doc["day"].to<JsonObject>();
@@ -281,7 +290,7 @@ static void sync_now() {
     const char* hdr[] = {"X-Config-Rev", rev, nullptr};
     String body;
     Settings page = sn.set, merged = sn.set;
-    u16 present = 0;
+    u32 present = 0;
     u32 new_rev = sn.rev;
     int code = http("GET", "/v1/config", nullptr, 0, nullptr, HTTP_MS, hdr, &body);
     if (code < 0) return;                  // nobody there

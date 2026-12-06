@@ -37,6 +37,7 @@ S = {
     "ONE_YEAR": {"tr": "1 YIL!", "en": "1 YEAR!", "es": "¡1 AÑO!", "fr": "1 AN!", "de": "1 JAHR!", "pt": "1 ANO!", "it": "1 ANNO!", "ru": "1 ГОД!", "sv": "1 ÅR!", "id": "1 TAHUN!"},
     "MISSED": {"tr": "ÖZLEDİM!", "en": "MISSED YOU!", "es": "¡TE EXTRAÑÉ!", "fr": "TU M'AS MANQUÉ!", "de": "VERMISST!", "pt": "SAUDADES!", "it": "MI MANCAVI!", "ru": "Я СКУЧАЛА!", "sv": "SAKNADE DIG!", "id": "AKU KANGEN!"},
     "BIRTHDAY": {"tr": "İYİ Kİ DOĞDUM!", "en": "MY BIRTHDAY!", "es": "¡MI CUMPLE!", "fr": "MON ANNIV!", "de": "GEBURTSTAG!", "pt": "MEU NÍVER!", "it": "COMPLEANNO!", "ru": "МОЙ ДЕНЬ РОЖДЕНИЯ!", "sv": "FYLLER ÅR!", "id": "ULTAHKU!"},
+    "KID_BDAY": {"tr": "İYİ Kİ DOĞDUN!", "en": "HAPPY BIRTHDAY!", "es": "¡FELIZ CUMPLE!", "fr": "JOYEUX ANNIV!", "de": "ALLES GUTE!", "pt": "PARABÉNS!", "it": "AUGURI!", "ru": "С ДНЁМ РОЖДЕНИЯ!", "sv": "GRATTIS!", "id": "SELAMAT ULTAH!"},
     "FEED_ASK": {"tr": "NE YEMEK İSTER?", "en": "WHAT TO EAT?", "es": "¿QUÉ COMER?", "fr": "ON MANGE?", "de": "WAS ESSEN?", "pt": "O QUE COMER?", "it": "CHE SI MANGIA?", "ru": "ЧТО ПОЕСТЬ?", "sv": "VAD ÄTA?", "id": "MAKAN APA?"},
     "EATING": {"tr": "YEMEK YİYOR", "en": "EATING", "es": "COME", "fr": "MANGE", "de": "ISST", "pt": "COMENDO", "it": "MANGIA", "ru": "ЕСТ", "sv": "ÄTER", "id": "MAKAN"},
     "BATH": {"tr": "BANYO ZAMANI", "en": "BATH TIME", "es": "HORA DEL BAÑO", "fr": "AU BAIN", "de": "BADEZEIT", "pt": "HORA DO BANHO", "it": "BAGNETTO", "ru": "КУПАНИЕ", "sv": "BADDAGS", "id": "AYO MANDI"},

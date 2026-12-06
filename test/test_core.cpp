@@ -1683,6 +1683,85 @@ TEST(find_the_pairs) {
     g.input(IN_SELECT, 0, 0); CHECK(g.p_up >> 1 & 1);
 }
 
+// A v11 save (176 bytes) loads into v12 with no child's birthday.
+TEST(save_v11_loads_into_v12) {
+    Game g = hatched();
+    g.s.care_days = 14; g.s.love = 3;
+    u8 buf[SAVE_SIZE];
+    g.save(buf);
+    buf[0] = 11;
+    u32 c = 2166136261u;
+    for (u32 i = 0; i < SAVE_V11_SIZE - 4; i++) c = (c ^ buf[i]) * 16777619u;
+    std::memcpy(buf + SAVE_V11_SIZE - 4, &c, 4);
+    Game h; h.init(4);
+    CHECK(h.load(buf, SAVE_V11_SIZE));
+    EQ(h.s.version, SAVE_VERSION); EQ(h.s.care_days, 14); EQ(h.s.love, 3); EQ(h.s.kid_bday, 0); EQ(h.s.kid_year, 0);
+}
+
+// The child's birthday (a made-up date here; the real one is only ever typed on the parent page): on the day,
+// the first quiet moment at home awake, once a year: a cake with a candle per year, Happy Birthday, then her
+// wish. Not the day before or after, not at bedtime; the holiday song gives way to it.
+TEST(the_childs_birthday_party) {
+    EQ(kid_date(2019, 6, 19), (u16)(19 << 9 | 6 << 5 | 19));
+    EQ(kid_date(2021, 2, 29), 0); CHECK(kid_date(2020, 2, 29)); EQ(kid_date(2019, 13, 1), 0); EQ(kid_date(2019, 4, 31), 0);
+    auto party_in = [](Game& g, int steps, int* song = 0, int* line = 0) {
+        for (int i = 0; i < steps && g.party != PARTY_KID; i++) {
+            g.screen_on = 1; g.idle_ms = 0; g.tick(100);
+            int l = V_NONE, sfx = g.take_sfx(&l);
+            if (song && sfx) *song = sfx;
+            if (line && l != V_NONE) *line = l;
+        }
+        return g.party == PARTY_KID;
+    };
+    Game g = hatched();
+    g.set_wall(at(2026, 6, 19, 10, 0));        // Midsommarafton 2026, and no birthday set yet
+    EQ(g.song(), SFX_SONG_MIDSUMMER); CHECK(!g.kid_birthday());
+    Settings page = g.settings();
+    page.v[K_KID_BDAY] = (u16)(21 << 9 | 2 << 5 | 29);   // 29 February 2021: not a day, refused
+    g.apply_settings(3, page, 1u << K_KID_BDAY);
+    EQ(g.s.kid_bday, 0);
+    page.v[K_KID_BDAY] = kid_date(2019, 6, 19);
+    g.apply_settings(4, page, 1u << K_KID_BDAY);   // bit 16: the masks that carry it are 32 bits
+    EQ(g.s.kid_bday, kid_date(2019, 6, 19));
+    EQ(g.settings().v[K_KID_BDAY], kid_date(2019, 6, 19));   // and it goes back to the page as it came
+    CHECK(g.kid_birthday()); EQ(g.kid_age(), 7);
+    EQ(g.song(), SFX_NONE);                    // her day: no Midsommar song
+    int song = SFX_NONE, line = V_NONE;
+    CHECK(party_in(g, 600, &song, &line));
+    EQ(song, SFX_SONG_BIRTHDAY); EQ(g.s.kid_year, 26);
+    int n = 0; const Note* hb = melody(SFX_SONG_BIRTHDAY, &n);
+    CHECK(hb && n > 20);
+    u32 ms = 0; for (int i = 0; i < n; i++) ms += hb[i].ms;
+    CHECK(ms > 9000 && ms < KID_SONG_MS);      // the song ends before her wish
+    shot(g, "57_kid_birthday");
+    line = V_NONE;                             // (a hello before the party does not count)
+    for (int i = 0; i < KID_SONG_MS / 100 + 5 && line == V_NONE; i++) {
+        g.screen_on = 1; g.idle_ms = 0; g.tick(100);
+        int l = V_NONE; g.take_sfx(&l); if (l != V_NONE) line = l;
+    }
+    EQ(line, V_KID_BDAY);
+    EQ(name_line(SFX_CHEER, V_KID_BDAY), NL_KID_BDAY);   // with the name pack: her wish with the child's name
+    for (int i = 0; i < KID_PARTY_MS / 100 && g.party; i++) { g.screen_on = 1; g.tick(100); }
+    EQ(g.party, PARTY_NONE);
+    u8 buf[SAVE_SIZE]; g.save(buf);            // a reboot the same day: no second party
+    Game h; h.init(4); CHECK(h.load(buf, SAVE_SIZE)); h.set_wall(at(2026, 6, 19, 15, 0));
+    CHECK(!party_in(h, 600));
+    h.set_wall(at(2026, 6, 20, 10, 0)); CHECK(!party_in(h, 300));   // the day after: no late party
+    h.set_wall(at(2027, 6, 19, 21, 30)); CHECK(!party_in(h, 300));  // next year, but at bedtime
+    EQ(h.s.kid_year, 26);
+    h.set_wall(at(2028, 6, 18, 10, 0)); CHECK(!party_in(h, 300));   // the day before
+    h.set_wall(at(2028, 6, 19, 10, 0)); CHECK(party_in(h, 600)); EQ(h.kid_age(), 9);
+    page.v[K_KID_BDAY] = 0;                    // cleared on the page
+    h.apply_settings(9, page, 1u << K_KID_BDAY);
+    EQ(h.s.kid_bday, 0); CHECK(!h.kid_birthday());
+    Game l = hatched();                        // born on 29 February: the 28th in other years
+    page.v[K_KID_BDAY] = kid_date(2020, 2, 29);
+    l.apply_settings(2, page, 1u << K_KID_BDAY);
+    l.set_wall(at(2027, 2, 28, 10, 0)); CHECK(l.kid_birthday());
+    l.set_wall(at(2028, 2, 28, 10, 0)); CHECK(!l.kid_birthday());
+    l.set_wall(at(2028, 2, 29, 10, 0)); CHECK(l.kid_birthday());
+}
+
 // A v10 save (172 bytes) loads into v11 with no love presses and no song day yet.
 TEST(save_v10_loads_into_v11) {
     Game g = hatched();
@@ -2406,7 +2485,7 @@ TEST(warm_reunion_after_a_long_gap) {
 }
 
 TEST(save_layout_v6) {
-    EQ(SAVE_SIZE, 176);
+    EQ(SAVE_SIZE, 180);
     Save s;
     EQ((int)((u8*)&s.memory_day - (u8*)&s), 36);   // older fields keep their place
     EQ((int)((u8*)&s.bed10 - (u8*)&s), 47);        // v7's bedtime sits in v6's (zero) pad byte
@@ -2415,7 +2494,8 @@ TEST(save_layout_v6) {
     EQ((int)((u8*)&s.r_ans_bath - (u8*)&s), 124);  // v9's bath fields after v8's checksum
     EQ((int)((u8*)&s.r_asked - (u8*)&s), 132);     // v10's 32-bit masks after v9's checksum
     EQ((int)((u8*)&s.love - (u8*)&s), 168);        // v11's love count and song day after v10's checksum
-    EQ((int)((u8*)&s.check - (u8*)&s), 172);
+    EQ((int)((u8*)&s.kid_bday - (u8*)&s), 172);    // v12's child's birthday after v11's checksum
+    EQ((int)((u8*)&s.check - (u8*)&s), 176);
     Game g = hatched();                            // a v6 save (52 bytes) loads with the defaults
     g.s.care_days = 20; g.s.party_year = 26;
     u8 buf[SAVE_SIZE];
@@ -4405,7 +4485,7 @@ int main() {
         T(old_unix_return_time_falls_back), T(album_fills_one_picture_per_cared_day),
         T(garden_grows_with_cared_days), T(dreams_follow_her_day_and_vary),
         T(she_grows_up_and_never_back), T(milestones_celebrate_once), T(birthday_once_a_year),
-        T(warm_reunion_after_a_long_gap), T(save_layout_v6), T(a_foal_is_drawn_smaller),
+        T(warm_reunion_after_a_long_gap), T(save_layout_v6), T(save_v11_loads_into_v12), T(the_childs_birthday_party), T(a_foal_is_drawn_smaller),
         T(tricks_learned_over_the_days), T(parent_sets_the_clock), T(parent_sets_the_birthday),
         T(charging_on_the_sun_lounger), T(charging_at_night_and_elsewhere),
         T(bedtime_sways_then_sleeps_on_her_feet), T(put_to_bed_stays_asleep_till_morning), T(bedtime_edges),

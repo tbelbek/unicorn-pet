@@ -4,7 +4,7 @@
 
 namespace up {
 
-enum { C4 = 262, E4 = 330, G4 = 392, A4 = 440, C5 = 523, D5 = 587, E5 = 659, F5 = 698, G5 = 784, A5 = 880,
+enum { C4 = 262, E4 = 330, G4 = 392, A4 = 440, B4 = 494, C5 = 523, D5 = 587, E5 = 659, F5 = 698, G5 = 784, A5 = 880,
        C6 = 1047, D6 = 1175, E6 = 1319, G6 = 1568, C7 = 2093, REST = 0 };
 
 static const Note TAP[] = {{C6, 40}};
@@ -53,6 +53,12 @@ void set_echo(const u8* flowers, int n) {
 static const Note GRODORNA[] = {GRODA, GRODA};
 #undef GRODA
 #undef GRODA_HALF
+// Happy Birthday (public domain), in C, 3/4 with a 400 ms beat: "hap-py" a dotted eighth and a sixteenth. 10.4 s.
+static const Note BIRTHDAY[] = {
+    N(G4, 300), N(G4, 100), N(A4, 400), N(G4, 400), N(C5, 400), N(B4, 800),
+    N(G4, 300), N(G4, 100), N(A4, 400), N(G4, 400), N(D5, 400), N(C5, 800),
+    N(G4, 300), N(G4, 100), N(G5, 400), N(E5, 400), N(C5, 400), N(B4, 400), N(A4, 800),
+    N(F5, 300), N(F5, 100), N(E5, 400), N(C5, 400), N(D5, 400), N(C5, 1200)};
 #undef N
 
 #define TUNE(t) {t, (int)(sizeof(t) / sizeof(t[0]))}
@@ -60,7 +66,7 @@ static const struct { const Note* notes; int count; } TUNES[SFX_COUNT] = {
     {0, 0}, TUNE(TAP), TUNE(HATCH), TUNE(EAT), TUNE(PLAY), TUNE(WASH), TUNE(SLEEP), TUNE(WAKE),
     TUNE(REFUSE), TUNE(INFO), TUNE(PET), TUNE(POP), TUNE(CHEER), TUNE(BYE), TUNE(KNOCK), TUNE(HELLO),
     TUNE(NOTE1), TUNE(NOTE2), TUNE(NOTE3), TUNE(CHOOSE), TUNE(LAND), TUNE(DRESS), {0, 0}, TUNE(CHARGE),
-    TUNE(GRODORNA), {0, 0},
+    TUNE(GRODORNA), {0, 0}, TUNE(BIRTHDAY), {0, 0},
 };
 
 const Note* melody(int sfx, int* count) {

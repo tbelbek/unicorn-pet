@@ -34,6 +34,7 @@ enum Sfx { SFX_NONE, SFX_TAP, SFX_HATCH, SFX_EAT, SFX_PLAY, SFX_WASH, SFX_SLEEP,
            SFX_NOTE1, SFX_NOTE2, SFX_NOTE3, SFX_CHOOSE, SFX_LAND, SFX_DRESS, SFX_ECHO, SFX_CHARGE,
            SFX_SONG_MIDSUMMER,   // Små grodorna (a square-wave tune; songs.bin clip 1 wins on the board)
            SFX_SONG_BAYRAM,      // songs.bin clip 0 only: a private file, nothing without it
+           SFX_SONG_BIRTHDAY,    // Happy Birthday, a square-wave tune: the child's birthday party
            SFX_SAY,              // fw/data/letters.bin clip (take_sfx's clip): a letter's sound or a spelling word
            SFX_COUNT };
 struct Note { u16 hz, ms; };             // hz = 0 is a rest
@@ -117,7 +118,7 @@ enum Did { DID_FEED = 1, DID_WASH = 2, DID_STARS = 4, DID_MUSIC = 8, DID_CLOUD =
 enum Phase { PH_DAY, PH_EVENING, PH_NIGHT };
 // She never dies; she grows up through the days you share. Stages only add looks, never take away.
 enum Stage { STAGE_FOAL, STAGE_YOUNG, STAGE_GROWN, STAGE_STORYKEEPER };
-enum Party { PARTY_NONE, PARTY_REUNION, PARTY_BIRTHDAY, PARTY_MILESTONE };
+enum Party { PARTY_NONE, PARTY_REUNION, PARTY_BIRTHDAY, PARTY_MILESTONE, PARTY_KID };   // KID: the child's birthday
 enum { LIFE_ADOPTED = 1, LIFE_UTC_AWAY = 2, MILESTONES = 4 };      // from the wall clock; unknown clock = day
 enum Mood { M_IDLE, M_HAPPY, M_HUNGRY, M_SLEEPY, M_SAD };
 enum Menu { MENU_FEED, MENU_PLAY, MENU_SLEEP, MENU_WASH, MENU_COUNT };
@@ -235,7 +236,7 @@ enum {
     ALBUM_PICS = 12, CARE_DAYS_MAX = 9999, // one picture per day she was cared for; the garden grows too
     ALBUM_IDLE_MS = 8000, MEMORY_SHOW_MS = 1600,
     YOUNG_DAYS = 7, GROWN_DAYS = 30, STORYKEEPER_DAYS = 100,   // care days; also milestones, with 365
-    PARTY_MS = 4000, MILESTONE_MS = 3000,
+    PARTY_MS = 4000, MILESTONE_MS = 3000, KID_PARTY_MS = 16000, KID_SONG_MS = 11500,
     REUNION_DAYS = 7, REUNION_NEED = 8000,   // back after a week or more: a welcome, needs topped up
     DARK_FLOOR = 1500,                   // with the screen dark, needs never drop below this
     LOUNGE_IDLE_MS = 10000,              // plugged in at home: back to the lounger after this long
@@ -293,15 +294,17 @@ struct Save {
     u8 away_act;              //      what she went off to do (Activity): her break shows it
     u8 look;                  //      her colours, picked in the mirror: 0 her own, else another egg's character + 1
     u8 lamp;                  //      night light after she falls asleep at bedtime: 0 = 10 min, LAMP_OFF, 2 = 20, 3 = 30
-    u8 spare10;
+    u8 kid_year;              //      (v11's spare): years since 2000 of the child's last birthday party
     u16 love;                 // v11: presses of the toy box's "I love mum and dad" (the parents see it)
     u16 song_day;             //      local day her holiday song last played (once on the day)
+    u16 kid_bday;             // v12: the child's birthday from the parent page, kid_date() packed (0 = none)
+    u16 spare12;
     u32 check;                // FNV-1a over everything above
 };
-enum { SAVE_VERSION = 11, SAVE_SIZE = sizeof(Save), SAVE_V1_SIZE = 24, SAVE_V2_SIZE = 28, SAVE_V3_SIZE = 32,
+enum { SAVE_VERSION = 12, SAVE_SIZE = sizeof(Save), SAVE_V1_SIZE = 24, SAVE_V2_SIZE = 28, SAVE_V3_SIZE = 32,
        SAVE_V4_SIZE = 40, SAVE_V5_SIZE = 40, SAVE_V6_SIZE = 52, SAVE_V7_SIZE = 56, SAVE_V8_SIZE = 128,
-       SAVE_V9_SIZE = 136, SAVE_V10_SIZE = 172, BIRTH_CHOSEN = 1, HOL_MAX = 4 };
-static_assert(sizeof(Save) == 176, "the save layout is stored: change it only with a new version");
+       SAVE_V9_SIZE = 136, SAVE_V10_SIZE = 172, SAVE_V11_SIZE = 176, BIRTH_CHOSEN = 1, HOL_MAX = 4 };
+static_assert(sizeof(Save) == 180, "the save layout is stored: change it only with a new version");
 static_assert(Q_BATH == 11 && Q_HAPPY == 12 && Q_COUNT <= 31, "the save's bits: Q_BATH, then Q_HAPPY, then the newer ones");
 enum Activity { ACT_NONE, ACT_COLOR, ACT_LEGO, ACT_READ, ACT_DOLLS, ACT_COUNT };   // Save::away_act
 inline bool q_open(int q) { return Q_KIND[q] == QK_OPEN; }
@@ -343,7 +346,12 @@ enum Link { LINK_OFF, LINK_NOW, LINK_STAY };
 enum SetKey { K_ROUTINES, K_QUESTIONS, K_WAKE_WEEKDAY, K_WAKE_WEEKEND, K_BEDTIME, K_HOLIDAY, K_HOLIDAY_RANGES,
               K_TV_TEST, K_LANG, K_VOLUME, K_BRIGHTNESS, K_PLAY_MIN, K_BREAK_MIN, K_CALM, K_SHAKE,
               K_QUESTIONS2,             // the questions from bit 16 on (K_QUESTIONS holds bits 0-15)
+              K_KID_BDAY,               // the child's birthday, kid_date() packed (0 = none): set on the page only
               K_COUNT };
+// Keys from 16 on never change on the toy: Save::cfg_dirty and SyncMark::dirty are 16 bits (cfg_dirty is stored).
+static_assert(K_KID_BDAY >= 16 && K_COUNT <= 32, "page-only keys from 16 on; the present masks are 32 bits");
+// (years since 2000) << 9 | month << 5 | day; 0 when not a real day (29 February only in a leap year)
+u16 kid_date(int year, int month, int day);
 // tv_day: the local day TV test mode was switched on (the page's tv_test_since, 0 = today), taken with K_TV_TEST.
 struct Settings { u16 v[K_COUNT]; u16 hol[HOL_MAX][2]; u16 tv_day; };
 // What a sync carried: the keys changed on the toy (dirty) and each key's edit count then, so its acknowledgement
@@ -351,7 +359,7 @@ struct Settings { u16 v[K_COUNT]; u16 hol[HOL_MAX][2]; u16 tv_day; };
 struct SyncMark { u16 dirty; u8 gen[K_COUNT]; };
 // The page's config over mine: the keys it sends (present, bit per SetKey) win, except those changed on the
 // toy since the last sync (dirty), which keep the toy's value. Values out of range keep mine too.
-Settings merge_settings(const Settings& mine, u16 dirty, const Settings& page, u16 present);
+Settings merge_settings(const Settings& mine, u16 dirty, const Settings& page, u32 present);
 
 // Local calendar from the wall clock (local seconds since 2000-01-01 00:00, 0 = unknown).
 struct Cal { u16 day; u16 minute; u16 year; u8 month, mday, wday, known; };   // wday: 0 = Monday
@@ -535,7 +543,9 @@ struct Game {
     int garden(int pot) const;                   // the open book's garden: 0 seed .. 4 bloom, per pot
     int stage() const;                           // Stage, from the care days
     int look() const { return s.look ? s.look - 1 : s.character; }   // whose colours she wears (the name stays hers)
-    int years() const;                           // birthdays she has had (0 = unknown or none yet)
+    int years() const;
+    bool kid_birthday() const;             // today is the child's birthday (Save::kid_bday, from the parent page)
+    int kid_age() const;                   // how old the child turns this year (0 = unknown)                           // birthdays she has had (0 = unknown or none yet)
     int fest() const;                            // Fest bits for today (0 without a trusted calendar)
     int season() const;                          // Season, SEASON_NONE without a trusted calendar
     int weather() const { return weather_kind && clock_ms - weather_at < WEATHER_MS ? weather_kind : W_NONE; }
@@ -586,7 +596,7 @@ struct Game {
     bool tv_on() const { return s.opts & OPT_TV_TEST; }
     // settings sync with the parent page (server/API.md): read, apply a newer page config, synced
     Settings settings() const;
-    void apply_settings(u32 rev, const Settings& page, u16 present);
+    void apply_settings(u32 rev, const Settings& page, u32 present);
     SyncMark sync_mark() const;
     void settings_synced(const SyncMark& sent);
     void bench_ask(int q) { if (q >= 0 && q < Q_COUNT && has_routines) ask(q); }   // the board's bench console
