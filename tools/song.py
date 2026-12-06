@@ -5,7 +5,7 @@
 
 Clip 0 plays on the first day of each Ramazan and Kurban Bayramı, clip 1 (optional) on Midsommarafton; without
 clip 1 the toy plays its own square-wave Små grodorna. The audio comes from a file you supply (a song you own):
-nothing is downloaded, and the pack never goes into the repository. Each cut gets a short fade in and out, is
+nothing is downloaded, and the pack never goes into the repository. Each cut fades in (0.4 s, cubic, so it swells up from nothing) and out (0.6 s), is
 levelled (EBU R128), and is stored as 16 kHz mono Opus, the toy's one decoder: music sounds a little dull at
 that rate, but it fits. Then upload the private files as usual: pio run -d fw -t uploadfs.
 """
@@ -28,10 +28,11 @@ def seconds(s):
     return out
 
 
-def cut(path, start, length, fade=0.6):
+def cut(path, start, length, fade_in=0.4, fade_out=0.6):
     if not 3 <= length <= 60: raise SystemExit("--len: 3 to 60 seconds")
-    af = (f"afade=t=in:d={fade},afade=t=out:st={length - fade}:d={fade},"
-          "loudnorm=I=-16:TP=-1.5:LRA=11,aresample=16000")
+    # a cubic fade-in: the default linear one is near full level after 0.2 s and sounds like a hard start
+    af = ("loudnorm=I=-16:TP=-1.5:LRA=11,aresample=16000,"
+          f"afade=t=in:d={fade_in}:curve=cub,afade=t=out:st={length - fade_out}:d={fade_out}")
     clip = voice.ffmpeg(["-ss", str(start), "-t", str(length), "-i", str(path), "-vn", "-ac", "1", "-af", af,
                          *MUSIC, "pipe:1"], b"")
     voice.ogg_samples(clip)                # what the toy's reader accepts, or stop here
