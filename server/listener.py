@@ -165,21 +165,24 @@ def frame_db(pcm, frame=480):
     return out
 
 
-def voiced_frames(pcm):
-    """Frames loud enough to be someone talking near the toy: 10 dB over the clip's own noise floor, above
-    -48 dBFS, and anything over -35 dBFS counts (so a clip that is talking from start to end still has
+def voiced_frames(pcm, over=10, least=-48):
+    """Frames loud enough to be someone talking near the toy: `over` dB over the clip's own noise floor, above
+    `least` dBFS, and anything over -35 dBFS counts (so a clip that is talking from start to end still has
     voice). shortcut: energy only (no spectral check), so a cough or a door bang passes; Whisper then
     hears nothing and the answer becomes unclear/silent anyway."""
     db = frame_db(pcm)
     if not db:
         return db, []
     floor = sorted(db)[len(db) // 10]
-    thr = max(-48, min(floor + 10, -35))
+    thr = max(least, min(floor + over, -35))
     return db, [d > thr for d in db]
 
 
-def has_voice(pcm, min_ms=240):
-    _, v = voiced_frames(pcm)
+def has_voice(pcm, min_ms=150):
+    """Worth sending to Whisper. Lenient on purpose: a child answering from across the room ("Hı hı", "Evet")
+    measured 60-210 ms over the old 10 dB / 240 ms gate and was thrown away as silence; 6 dB and 150 ms keep
+    those (a click, 100 ms = four 30 ms frames, still does not pass). The cost is Whisper hearing a word in noise now and then."""
+    _, v = voiced_frames(pcm, over=6, least=-52)
     return sum(v) * 30 >= min_ms
 
 

@@ -137,6 +137,8 @@ class Audio(unittest.TestCase):
         self.assertTrue(L.has_voice(array.array("h", tone(0.6, -25, 1, 5, noise_db=-60))), "a short 'evet'")
         self.assertTrue(L.has_voice(array.array("h", tone(5, -25, total=5))), "talking the whole clip")
         self.assertTrue(L.has_voice(array.array("h", tone(0.8, -30, 1, 5, noise_db=-45))), "over a fan")
+        self.assertTrue(L.has_voice(array.array("h", tone(0.15, -40, 1, 5, noise_db=-55))), "a quiet 'hı hı' far away")
+        self.assertFalse(L.has_voice(array.array("h", tone(0, -60, total=5, noise_db=-47))), "a loud fan, nobody")
 
     def test_tv_guess_shape(self):
         g, c, why = L.tv_guess(array.array("h", tone(5, -25, total=5, noise_db=-40)))
