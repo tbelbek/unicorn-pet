@@ -651,6 +651,8 @@ void setup() {
         crumb = 0;
     }
     game.init(esp_random());
+    { extern const uint8_t pics[] asm("_binary_data_pictures_bin_start"), pics_end[] asm("_binary_data_pictures_bin_end");
+      up::set_pictures(pics, (uint32_t)(pics_end - pics)); }   // fw/data/pictures.bin (tools/pictures.py)
     clock_begin(prefs);
     wifi_setup_begin(game);                   // saved networks, shown in the settings
     ota_begin(game);                          // the running version (settings > SAAT > GÜNCELLEME)

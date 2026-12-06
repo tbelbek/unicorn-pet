@@ -36,6 +36,10 @@ static_assert(sizeof SAVEBUF >= SAVE_SIZE, "the save fits");
 API(up_init) void up_init(u32 seed) { G.init(seed); render(G, FBUF); }
 API(up_save_buf) u8* up_save_buf() { return SAVEBUF; }
 API(up_save_buf_len) int up_save_buf_len() { return (int)sizeof SAVEBUF; }
+static u8 PICS[2 << 20];                   // fw/data/pictures.bin, copied in by the page
+API(up_pics_buf) u8* up_pics_buf() { return PICS; }
+API(up_pics_len) int up_pics_len() { return (int)sizeof PICS; }
+API(up_set_pics) void up_set_pics(int len) { set_pictures(PICS, len > (int)sizeof PICS ? 0 : (u32)len); }
 API(up_save_size) u32 up_save_size() { return SAVE_SIZE; }
 API(up_save) u32 up_save() { return G.save(SAVEBUF); }
 API(up_load) int up_load(u32 len) { int ok = G.load(SAVEBUF, len); render(G, FBUF); return ok; }

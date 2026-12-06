@@ -690,6 +690,10 @@ private:
 };
 
 void render(const Game& g, u16* fb);             // fb = SCREEN_W * SCREEN_H RGB565
+// The spelling game's pictures (tools/pictures.py, "UPP1"): one per SPELL_LETTERS row. The platform hands the
+// pack over once; without it (or with a damaged one) the game shows only the speaker.
+void set_pictures(const u8* pack, u32 len);
+bool has_picture(int word);
 // Only screen rows [y0, y1), into buf ((y1 - y0) * SCREEN_W pixels): the same pixels as render() has there.
 // The firmware draws a frame band by band in internal RAM (no PSRAM framebuffer traffic).
 void render_band(const Game& g, u16* buf, int y0, int y1);

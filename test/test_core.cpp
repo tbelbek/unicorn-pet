@@ -4418,6 +4418,8 @@ int main() {
         T(settings_sync_with_the_parent_page), T(tv_test_mode_listens_only_to_lasting_sound), T(radio_link_policy),
         T(review_fixes_routine_pass), T(review_fixes_routine_pass2), T(review_fixes_routine_pass3),
     };
+    static unsigned char pics[2 << 20];    // the spelling game's pictures, as the toy has them (when built)
+    if (FILE* f = std::fopen("../fw/data/pictures.bin", "rb")) { set_pictures(pics, (u32)std::fread(pics, 1, sizeof pics, f)); std::fclose(f); }
     for (auto& t : tests) {
         int before = failures;
         t.fn();

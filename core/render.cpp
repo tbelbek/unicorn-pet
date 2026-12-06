@@ -893,18 +893,37 @@ static void tv_match(const Game& g) {
     int bx = (sx0 + sx1) / 2 + wave(t, 2200, 36), by = (sy0 + sy1) / 2 + wave(t + 500, 1300, 14);
     fill(bx - 2, by - 2, bx + 2, by + 2, INK);
 }
-// her flag for the match, held at her muzzle (mx, my): a pole and a waving flag of yellow and navy stripes
+// her flag for the match, held at her muzzle (mx, my): a pole swinging slowly and a cloth of yellow and navy stripes
+// with a wave running out from the pole, each fold lit or shaded by its slope
 static void fb_flag(const Game& g, int mx, int my, int dir) {
+    static const u16 NAVY_L = rgb(0x28, 0x3B, 0x8C), NAVY_D = rgb(0x12, 0x1D, 0x4E), YEL_L = rgb(0xFF, 0xE2, 0x4A),
+                     YEL_D = rgb(0xE2, 0xB2, 0x00), SLEEVE = rgb(0xE8, 0xE8, 0xF0);
     u32 t = now(g);
-    int lean = dir * P(34) + (g.calm() ? 0 : wave(t, 700, P(12))), len = P(150), fw = P(84), fh = P(54);   // forward, clear of her head
-    for (int k = 0; k < len; k += 2) fill(mx + lean * k / len - 2, my - k - 2, mx + lean * k / len + 3, my - k, FB_WOOD);
-    int tx = mx + lean, ty = my - len;
-    for (int c = 0; c < fw; c += 2) {      // column by column, a ripple running out along it
-        int dy = g.calm() ? 0 : wave(t + c * 18, 600, P(5)) * c / fw;
-        u16 col = (c * 4 / fw) % 2 ? FB_NAVY : FB_YELLOW;
-        int x = dir > 0 ? tx + c : tx - c - 2;
-        fill(x, ty + dy, x + 2, ty + fh + dy, col);
+    bool still = g.calm();
+    int len = P(150), fw = P(84), fh = P(54);
+    int lean = dir * (P(30) + (still ? 0 : wave(t, 2000, P(10))));       // forward, clear of her head
+    for (int k = 0; k < len; k++) {        // the pole, leaning: a darker edge on its far side
+        int x = mx + lean * k / len, y = my - k;
+        fill(x - 2, y - 1, x + 2, y, FB_WOOD);
+        fill(dir > 0 ? x + 1 : x - 2, y - 1, dir > 0 ? x + 2 : x - 1, y, FB_STAND);
     }
+    int tx = mx + lean, ty = my - len;
+    for (int c = 0; c < fw; c += 2) {
+        u32 ph = (still ? 0 : t * 64 / 700) - (u32)(c * 80 / fw);        // the wave runs from the pole to the free end
+        int s = still ? 0 : sin64(ph), slope = still ? 0 : sin64(ph + 16);
+        int amp = P(9) * (c + 6) / (fw + 6);                               // pinned at the pole, freest at the end
+        int squeeze = (slope < 0 ? -slope : slope) * P(5) / 256;          // a fold seen edge-on looks narrower
+        int y0 = ty + 3 + c * P(5) / fw + amp * s / 256 + squeeze / 2, y1 = y0 + fh - squeeze;
+        u16 col;
+        if (c < P(6)) col = SLEEVE;        // the white sleeve round the pole
+        else {
+            bool navy = ((c - P(6)) * 4 / (fw - P(6))) % 2;
+            col = slope > 150 ? (navy ? NAVY_L : YEL_L) : slope < -150 ? (navy ? NAVY_D : YEL_D) : navy ? FB_NAVY : FB_YELLOW;
+        }
+        int x = dir > 0 ? tx + 2 + c : tx - 4 - c;
+        fill(x, y0, x + 2, y1, col);
+    }
+    fill(tx - 3, ty - 4, tx + 3, ty + 2, FB_YELLOW);   // the knob on top
 }
 static void unicorn_side(const Game& g, int state, bool night, int frame, int dy) {
     const int sz = UP_SIDE_W * UP_SIDE_H;
@@ -2091,11 +2110,50 @@ static void round_done(const Game& g, int n, int right) {
     particles(g);
 }
 
-// Touch to hear it again: a round button with a note, over the letter or the word.
-static void ear(const Game& g, int cy) {
-    int pulse = g.calm() ? 0 : wave(now(g), 1600, 3);
-    rrect(SCREEN_W / 2 - 46 - pulse, cy - 46 - pulse, SCREEN_W / 2 + 46 + pulse, cy + 46 + pulse, 46, SEL, LILAC, 3);
-    icon(IC_NOTE, 5, SCREEN_W / 2 - UP_ICON_W * 5 / 2, cy - UP_ICON_H * 5 / 2);
+// Touch to hear it again: a round button with a speaker and its sound waves.
+static void ear(const Game& g, int cx, int cy, int r = 46) {
+    int pulse = g.calm() ? 0 : wave(now(g), 1600, 3), k = r / 10;   // k: the speaker's pixel size
+    rrect(cx - r - pulse, cy - r - pulse, cx + r + pulse, cy + r + pulse, r, SEL, LILAC, 3);
+    int x = cx - 4 * k;
+    fill(x - 2 * k, cy - 2 * k, x, cy + 2 * k, INK);                // the box
+    for (int i = 0; i < 3 * k; i++) fill(x + i, cy - 2 * k - i * 2 / 3, x + i + 1, cy + 2 * k + i * 2 / 3, INK);   // the cone
+    for (int w = 0; w < 2; w++) {          // two waves: short bars curving round the cone
+        int wx = cx + k + w * 2 * k, hh = 2 * k + w * 2 * k;
+        fill(wx, cy - hh + k, wx + k, cy + hh - k, INK);
+        fill(wx - k, cy - hh, wx, cy - hh + k, INK);
+        fill(wx - k, cy + hh - k, wx, cy + hh, INK);
+    }
+}
+
+// ---- the spelling game's pictures (tools/pictures.py) -------------------------------------------------------
+static const u8* pics;
+static u32 pics_len;
+static u32 le32p(const u8* p) { return p[0] | p[1] << 8 | p[2] << 16 | (u32)p[3] << 24; }
+void set_pictures(const u8* pack, u32 len) {
+    bool ok = pack && len >= 8 && pack[0] == 'U' && pack[1] == 'P' && pack[2] == 'P' && pack[3] == '1' &&
+              (pack[4] | pack[5] << 8) == SPELL_COUNT && (u32)8 + 4u * SPELL_COUNT <= len;
+    pics = ok ? pack : 0;                  // (a pack for another word list: none at all)
+    pics_len = ok ? len : 0;
+}
+bool has_picture(int word) {
+    if (!pics || word < 0 || word >= SPELL_COUNT) return false;
+    u32 off = le32p(pics + 8 + 4 * word);
+    return off + 30 < pics_len;
+}
+// Picture `word`, side x side pixels each drawn scale x scale, top left at (x, y); a run past the end stops it.
+static void picture(int word, int x, int y, int scale) {
+    if (!has_picture(word)) return;
+    int side = pics[6] | pics[7] << 8;
+    const u8* p = pics + le32p(pics + 8 + 4 * word);
+    const u8* end = pics + pics_len;
+    u16 pal[16];
+    for (int i = 0; i < 15; i++) pal[i + 1] = (u16)(p[2 * i] | p[2 * i + 1] << 8);
+    p += 30;
+    for (int n = 0; n < side * side && p < end; p++) {
+        int run = (*p >> 4) + 1, c = *p & 15;
+        for (int k = 0; k < run && n < side * side; k++, n++)
+            if (c) fill(x + n % side * scale, y + n / side * scale, x + (n % side + 1) * scale, y + (n / side + 1) * scale, pal[c]);
+    }
 }
 
 static void round_dots(int n, int at, int y) {   // how far into the round
@@ -2124,7 +2182,7 @@ static void scene_letter(const Game& g) {
     if (g.m_right_at) {
         text(LETTER_GLYPH[g.m_a], SCREEN_W / 2, 118, 8, green);
         text_fit(LETTER_WORD[g.m_a], SCREEN_W / 2, 210, 3, INK);
-    } else ear(g, 190);
+    } else ear(g, SCREEN_W / 2, 190);
     round_dots(MATH_ROUND, g.m_n, 280);
     const char* label[3] = {LETTER_GLYPH[g.m_ans[0]], LETTER_GLYPH[g.m_ans[1]], LETTER_GLYPH[g.m_ans[2]]};
     answer_tiles(g, 3, label, g.m_bad, g.m_wrong_at, g.m_right_at ? g.m_ok : -1);
@@ -2137,7 +2195,10 @@ static void scene_spell(const Game& g) {
     house_button();
     if (g.w_done_at) { round_done(g, SPELL_ROUND, g.w_right); return; }
     u16 green = rgb(0x5E, 0xE0, 0x7A);
-    ear(g, 152);
+    if (has_picture(g.w_word)) {           // the thing itself, and the speaker beside it
+        picture(g.w_word, SCREEN_W / 2 - 72, 106, 2);
+        ear(g, SCREEN_W / 2 + 92, 154, 36);
+    } else ear(g, SCREEN_W / 2, 152);
     int n = g.spell_len(), w = spell_box_w(n), sc = w >= 56 ? 5 : w >= 42 ? 4 : 3;
     for (int i = 0; i < n; i++) {
         int x = spell_box_x(n, i);

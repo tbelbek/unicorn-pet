@@ -56,7 +56,7 @@ Needs Homebrew `llvm` and `lld` (`brew install llvm lld`); no emscripten.
 | Pairs (Eşini bul) | memory cards: 6 face down (three pairs) at first, then 8, then 12. Touch two; a pair stays up with a sparkle, two that differ turn back after a second. All found: SÜPER! and a star; few misses deal more cards next time, many fewer |
 | ANNE BABA ♥ | not a game: "I love mum and dad". Each press sends up hearts and a giggle and adds one to a count the parents see under settings > GÜNLÜK RUTİN > SEVİYORUM (kept in the save, written with the next save rather than on every press) |
 | Harfler (letters) | she says a letter's sound and a word that starts with it ("şşş... şemsiye"); three letters to touch, the right one shows big with its word. Five a round, a star for three right at the first try; the letters come in the order Turkish first grade teaches them (the first 10, then 19, then all 28; Ğ has no sound and is left out), and at the top level a look-alike (S/Ş, O/Ö, B/D) may stand next to it. The note button says it again |
-| Kelime yaz (spelling) | she says a word, a box for each letter; the tiles under them (three, four from the second level) hold the next letter, a right one fills its box, a wrong one shakes and she says the word again. Three words a round, a star for two with no slip; up to 5 letters, then 6, then 7–8 |
+| Kelime yaz (spelling) | she says a word (963 of them, 4 to 8 letters) under its picture, with a button to hear it again; a box for each letter; the tiles under them (three, four from the second level) hold the next letter, a right one fills its box, a wrong one shakes and she says the word again. Three words a round, a star for two with no slip; up to 5 letters, then 6, then 7–8 |
 | Sums (1+2) | five questions a round, adding and taking away with apples to count (taken-away apples are crossed out) and three answers to tap or pick with BOOT/PWR. A wrong answer wiggles and she tries again; three right in a round earns a star. Sums start within 10; four or five right moves up to 20, two or fewer down (to 5) |
 | Uyut (sleep) | lies down, the screen turns to night colours and a folded patchwork quilt waits: the first touch (or shake, or PWR) pulls it over her up to her chin, otherwise she tucks herself in after 4 s. While anyone is looking she dreams, a little animated cloud every 8 s: the first dream is something she did that day (her snack, bath bubbles, stars, songs, the cloud ride, her bow or tiara, hearts, the butterfly), the others anything from 14 dreams (a rainbow, a friend, the ball, the moon, the egg she came from, her garden...), never the same twice in a night. Energy refills in ~2 h; she wakes by herself, or on the next touch or shake |
 | Yıka (wash) | bubbles rise, the rainbow messes on the floor dissolve, a sparkle at the end: clean 100%, happiness +3%. Three foam puffs can be popped by touch for 5 s (time enough for a five-year-old); pop all three for a bubble crown (the wash ends the same either way) |
@@ -543,6 +543,13 @@ pio run -d fw -t upload    # flash over USB-C
   28 sounds and the spelling game's words, Turkish only, the same Opus. The core asks for one with `SFX_SAY` and
   the clip number (`take_sfx`). Every text was kept only once ElevenLabs Scribe heard it back right (the letter
   first, then the word): the voice said "Aaa... arı" as "eee" and "Uuu" as "ooo" until the wording changed.
+  The words (`tools/spell_words.tsv`: said, WORD, picture prompt) went through the same check; short words often
+  came out mumbled ("Limon" heard as "İmon" by Scribe and Whisper alike), so the ones that failed were tried once
+  more with the delivery tag (a said line starting with `+`). The rest wait for next month's quota.
+- **Pictures:** `fw/data/pictures.bin` (embedded, ~0.7 MB) holds a 48x48, 15-colour picture per spelling word,
+  drawn at 2x. They came from Higgsfield (`nano_banana_2_lite`, one credit for a 4x4 sheet of 16 icons, ~65
+  credits for all), were checked cell by cell (text, numbers, wrong objects redrawn in small fix sheets), and
+  `tools/pictures.py` cuts them out of the sheets: `tools/pictures.py SHEETS FIX... --preview p.png`.
 - **Her voice:** `fw/data/voice.bin` (embedded with `board_build.embed_files`) holds 16 short lines
   in all 10 languages as Opus, 16 kbps, 16 kHz mono, 20 ms frames (~0.5 MB; chosen by ear over the IMA
   ADPCM it replaced, which took 1.7 MB). The core finds a clip and walks its Ogg pages (`pack_clip`,

@@ -462,6 +462,11 @@ function parsePack(buf) {                                 // null for anything t
 for (const [name, url] of [["voice", "../fw/data/voice.bin"], ["names", "../fw/personal/voice_name.bin"],
                            ["routines", "../fw/personal/routines_tr.bin"], ["letters", "../fw/data/letters.bin"]])
   fetch(url).then((r) => r.ok ? r.arrayBuffer() : null).then((b) => { if (b) packs[name] = parsePack(b); setPacks(); }).catch(() => {});
+fetch("../fw/data/pictures.bin").then((r) => r.ok ? r.arrayBuffer() : null).then((b) => {   // the spelling game's pictures
+  if (!b || b.byteLength > w.up_pics_len()) return;
+  new Uint8Array(w.memory.buffer, w.up_pics_buf(), b.byteLength).set(new Uint8Array(b));
+  w.up_set_pics(b.byteLength);
+}).catch(() => {});
 function setPacks() { w.up_set_packs(packs.routines || $("rtest").checked ? 1 : 0, packs.names ? 1 : 0); }
 $("rtest").onchange = setPacks;
 let speakingEnd = 0;                                      // performance.now() when her last line ends

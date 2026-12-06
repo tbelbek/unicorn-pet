@@ -129,14 +129,16 @@ LETTERS = [("A", "A, a, aslan.", "ASLAN"), ("B", "Bı... balık.", "BALIK"), ("C
            ("Z", "Zzz... zürafa.", "ZÜRAFA")]
 assert len(LETTERS) == 28 and all(w.startswith(l) for l, _, w in LETTERS)
 
-# the spelling game (SC_SPELL): she says a word, the child builds it letter by letter. Clips follow the letters'
-# in letters.bin (sorted by length there). Picked like the letters: "Nar" never came out clear and is not here.
-SPELL = [("Top.", "TOP"), ("Fil...", "FİL"), ("Arı...", "ARI"), ("Bal.", "BAL"), ("Kuş.", "KUŞ"),
-         ("Muz!", "MUZ"), ("Ayı!", "AYI"), ("Göz.", "GÖZ"), ("Süt.", "SÜT"), ("Kedi...", "KEDİ"),
-         ("Elma...", "ELMA"), ("Üzüm!", "ÜZÜM"), ("Okul...", "OKUL"), ("Lale.", "LALE"), ("Deve...", "DEVE"),
-         ("Kuzu.", "KUZU"), ("Masa.", "MASA")]
+# the spelling game (SC_SPELL): she says a word, the child builds it letter by letter, under its picture
+# tools/spell_words.tsv: said, WORD, picture prompt; a said line starting with + takes the delivery tag (some short
+# words come out mumbled without it, and the tag costs ~37 characters a word, so only those)
+# (tools/pictures.py). tools/spell_words.tsv: what she says, the WORD, what the picture shows (one per line).
+# Every word was kept only once ElevenLabs Scribe heard it back as that one word; the words are said without
+# the delivery tag (TAG costs ~30 characters a line, over a thousand lines). Clips follow the letters' in
+# letters.bin, sorted by length there (the header's order).
+SPELL = [tuple(l.split("\t")[:2]) for l in (ROOT / "tools/spell_words.tsv").read_text(encoding="utf-8").splitlines() if l.strip()]
 SPELL_MAX = 8                              # letters in the longest word: the boxes must fit across the screen
-assert all(2 <= len(x) <= SPELL_MAX and all(c in "ABCÇDEFGĞHIİJKLMNOÖPRSŞTUÜVYZ" for c in x) for _, x in SPELL)
+assert all(4 <= len(x) <= SPELL_MAX and all(c in "ABCÇDEFGĞHIİJKLMNOÖPRSŞTUÜVYZ" for c in x) for _, x in SPELL)
 assert len({x for _, x in SPELL}) == len(SPELL)
 
 # ---- Opus: one self-contained Ogg Opus stream per clip ------------------------------------------
@@ -201,9 +203,9 @@ def unpack(data):
     return out, per
 
 
-def clip(text, lang, wav):
+def clip(text, lang, wav, tag=True):
     """One line: download (cached), shape, encode; optionally a decoded .wav to listen to."""
-    enc = encode(shape(fetch(text, lang)))
+    enc = encode(shape(fetch(text, lang, tag)))
     if wav:
         import wave
         wav.parent.mkdir(parents=True, exist_ok=True)
@@ -218,8 +220,8 @@ def spoken(text):
     return TAG + text
 
 
-def fetch(text, lang):
-    text = spoken(text)
+def fetch(text, lang, tag=True):
+    text = spoken(text) if tag else text
     cache = ROOT / "tools/.voice_cache"
     cache.mkdir(exist_ok=True)
     tag = hashlib.sha1(json.dumps([VOICE_ID, MODEL, SETTINGS, text]).encode()).hexdigest()[:16]
@@ -436,7 +438,7 @@ def main():
         build_routines(wav_dir); return
     if "--letters" in sys.argv:
         clips = [clip(said, "tr", wav_dir and wav_dir / f"l_{i:02}.wav") for i, (_, said, _) in enumerate(LETTERS)]
-        clips += [clip(said, "tr", wav_dir and wav_dir / f"w_{i:03}.wav") for i, (said, _) in
+        clips += [clip(said.lstrip("+"), "tr", wav_dir and wav_dir / f"w_{i:04}.wav", tag=said.startswith("+")) for i, (said, _) in
                   enumerate(sorted(SPELL, key=lambda s: len(s[1])))]   # the header's order
         write(ROOT / "fw/data/letters.bin", pack(clips, len(clips)), f"{len(LETTERS)} letters, {len(SPELL)} words")
         gen.write_text(header_text()); return
