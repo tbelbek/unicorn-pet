@@ -864,6 +864,48 @@ static void acc_draw_at(int acc, int cx, int bottom, int s, const u16* pal, bool
     art(ACC_ART[acc - ACC_PARTY], 8, ACC_KEYS, shadow ? one : COLS, x0, y0, s, flip);
 }
 
+static const u16 FB_NAVY = rgb(0x1B, 0x2A, 0x6B), FB_YELLOW = rgb(0xFF, 0xD4, 0x00), FB_WOOD = rgb(0x8B, 0x5A, 0x3C),
+                 FB_STAND = rgb(0x4A, 0x30, 0x22);
+// The match (IDLE_MATCH): a little TV on its stand on the side she faces, a yellow-and-navy game on it.
+static void tv_match(const Game& g) {
+    int w = 116, h = 84, x0 = (g.facing < 0 ? 10 : SCREEN_W - 10 - w) + burn_x(g), y0 = 214 + burn_y(g);
+    u32 p = g.clock_ms - (g.idle_end - MATCH_MS), t = now(g);
+    fill(x0 + w / 2 - 4, y0 + h, x0 + w / 2 + 4, 346 + burn_y(g), FB_STAND);             // the stand
+    fill(x0 + w / 2 - 22, 340 + burn_y(g), x0 + w / 2 + 22, 346 + burn_y(g), FB_STAND);
+    rrect(x0, y0, x0 + w, y0 + h, 8, rgb(0x2A, 0x2A, 0x36), rgb(0x55, 0x55, 0x66), 3);
+    int sx0 = x0 + 8, sy0 = y0 + 8, sx1 = x0 + w - 8, sy1 = y0 + h - 8;
+    fill(sx0, sy0, sx1, sy1, rgb(0x2F, 0x9E, 0x4A));                                 // the pitch
+    fill((sx0 + sx1) / 2 - 1, sy0, (sx0 + sx1) / 2 + 1, sy1, INK);
+    fill(sx0, (sy0 + sy1) / 2 - 10, sx0 + 4, (sy0 + sy1) / 2 + 10, INK); fill(sx1 - 4, (sy0 + sy1) / 2 - 10, sx1, (sy0 + sy1) / 2 + 10, INK);
+    if (p >= MATCH_GOAL_MS && p < MATCH_GOAL_MS + 2000) {   // the goal: the whole screen says so
+        fill(sx0, sy0, sx1, sy1, FB_NAVY);
+        for (int k = 0; k < 5; k++) fill(sx0 + k * 20, sy0, sx0 + k * 20 + 10, sy0 + 6, FB_YELLOW);
+        text_fit(T(S_GOAL), (sx0 + sx1) / 2, (sy0 + sy1) / 2 - 6, 2, FB_YELLOW);
+        return;
+    }
+    for (int k = 0; k < 4; k++) {          // four players, two in yellow and navy stripes, two in white
+        int px = sx0 + 12 + k * 22 + wave(t + k * 700, 1500 + k * 200, 8), py = sy0 + 14 + (k % 2) * 26 + wave(t + k * 300, 1100, 5);
+        u16 shirt = k % 2 ? INK : FB_YELLOW;
+        fill(px - 3, py - 4, px + 3, py + 4, shirt);
+        if (!(k % 2)) fill(px - 1, py - 4, px + 1, py + 4, FB_NAVY);
+        fill(px - 2, py - 8, px + 2, py - 4, rgb(0xF4, 0xC8, 0xA0));
+    }
+    int bx = (sx0 + sx1) / 2 + wave(t, 2200, 36), by = (sy0 + sy1) / 2 + wave(t + 500, 1300, 14);
+    fill(bx - 2, by - 2, bx + 2, by + 2, INK);
+}
+// her flag for the match, held at her muzzle (mx, my): a pole and a waving flag of yellow and navy stripes
+static void fb_flag(const Game& g, int mx, int my, int dir) {
+    u32 t = now(g);
+    int lean = dir * P(34) + (g.calm() ? 0 : wave(t, 700, P(12))), len = P(150), fw = P(84), fh = P(54);   // forward, clear of her head
+    for (int k = 0; k < len; k += 2) fill(mx + lean * k / len - 2, my - k - 2, mx + lean * k / len + 3, my - k, FB_WOOD);
+    int tx = mx + lean, ty = my - len;
+    for (int c = 0; c < fw; c += 2) {      // column by column, a ripple running out along it
+        int dy = g.calm() ? 0 : wave(t + c * 18, 600, P(5)) * c / fw;
+        u16 col = (c * 4 / fw) % 2 ? FB_NAVY : FB_YELLOW;
+        int x = dir > 0 ? tx + c : tx - c - 2;
+        fill(x, ty + dy, x + 2, ty + fh + dy, col);
+    }
+}
 static void unicorn_side(const Game& g, int state, bool night, int frame, int dy) {
     const int sz = UP_SIDE_W * UP_SIDE_H;
     const u8* spr = UP_SIDE + ((g.look() * UP_SIDE_STATES + state) * 2 + frame) * sz;
@@ -882,6 +924,10 @@ static void unicorn_side(const Game& g, int state, bool night, int frame, int dy
             int fx = flip ? UP_SIDE_W - 1 - FX[k] : FX[k];
             sparkle(x0 + fx * sx, top + FY[k] * sy, 3, *FC[k]);
         }
+    }
+    if (g.scene == SC_HOME && g.idle_act == IDLE_MATCH && standing(state) && !g.petting) {   // the match: her flag
+        int px = flip ? UP_SIDE_W - 1 - 35 : 35;
+        fb_flag(g, x0 + px * sx + sx / 2, top + (21 + (rigged ? head_dy : 0)) * sy, flip ? -1 : 1);
     }
     int acc = acc_draw >= 0 ? acc_draw : g.s.accessory;
     if (acc_draw < 0 && g.cold()) {        // cold outside: a red woolly hat (instead of the accessory)
@@ -990,6 +1036,7 @@ static void home_like(const Game& g, int state, const char* sub, bool night, int
     static const int mx[3] = {58, 312, 98};
     for (int i = 0; i < n; i++) mess(mx[i] + burn_x(g), 344 + burn_y(g), size);
     if (under) under(g, side_x(g), side_y(g) + dy);
+    if (g.scene == SC_HOME && g.idle_act == IDLE_MATCH) tv_match(g);   // behind her
     unicorn_side(g, state, night, frame, dy);
     if (!g.party) header(g, sub);          // over a high jump's crown; a party's bubble takes its place
     int sx = side_x(g), sy = side_y(g) + dy;
@@ -1197,19 +1244,38 @@ static void balloon(const Game& g, int cx, int top, int s) {
 
 // Three to a row (the tilt games share the second), the way home below: 104 px tiles, clear of the round corners.
 static void scene_toys(const Game& g) {
-    static const int icons[TOY_COUNT] = {IC_STAR, IC_NOTE, IC_MIRROR, IC_CLOUD, IC_BALL, -1, -2, IC_HOUSE};
+    // -1 the balloon, -2 the sums, -3 the pairs (two cards), -4 the page arrow
+    static const int icons[TOY_COUNT] = {IC_STAR, IC_NOTE, IC_MIRROR, -2, -3, IC_HEART, IC_CLOUD, IC_BALL, -1, -4, IC_HOUSE};
     header(g, T(S_TOYS), true);
+    u16 pink = rgb(0xFF, 0x7A, 0xB8);
     for (int i = 0; i < TOY_COUNT; i++) {
+        if (!toy_on(i, g.toy_page)) continue;
         int cx, cy;
         toy_at(i, &cx, &cy);
-        rrect(cx - 52, cy - 52, cx + 52, cy + 52, 18, SEL, i == g.sel ? PAL[UP_ACCENT[g.look()]] : TRACK, 3);
+        rrect(cx - 52, cy - 52, cx + 52, cy + 52, 18, SEL, i == g.sel ? PAL[UP_ACCENT[g.look()]] : i == TOY_LOVE ? pink : TRACK, 3);
         int scale = 6;
         if (i == g.press_item && (int)(g.press_end - (g.clock_ms + g.acc_ms)) > 0) scale = 7;
         int bob = (i == g.sel && !g.calm()) ? wave(now(g), 1200, 3) : 0;
-        if (icons[i] == -2) text("1+2", cx, cy - 12 + bob, scale - 3, YELLOW);   // the sums
-        else if (icons[i] < 0) balloon(g, cx, cy - 8 * (scale - 2) + bob, scale - 2);
+        if (i == TOY_LOVE) {               // a big heart and "ANNE BABA" under it
+            int beat = g.calm() ? 0 : (now(g) % 1000 < 120);
+            icon(IC_HEART, 5 + beat, cx - UP_ICON_W * (5 + beat) / 2, cy - 14 - UP_ICON_H * (5 + beat) / 2 + bob);
+            text_fit(T(S_LOVE_BTN), cx, cy + 30, 1, INK);
+        } else if (icons[i] == -2) text("1+2", cx, cy - 12 + bob, scale - 3, YELLOW);   // the sums
+        else if (icons[i] == -3) {         // two cards, one face down, one with a star
+            rrect(cx - 40, cy - 30 + bob, cx - 4, cy + 22 + bob, 6, rgb(0x6C, 0x5C, 0xE7), LILAC, 2);
+            rrect(cx + 4, cy - 30 + bob, cx + 40, cy + 22 + bob, 6, INK, LILAC, 2);
+            icon(IC_STAR, 2, cx + 22 - UP_ICON_W, cy - 4 - UP_ICON_H + bob);
+        } else if (icons[i] == -4) {       // the page arrow: right on the first page, left on the second
+            int dir = g.toy_page ? -1 : 1;
+            for (int k = 0; k < 24; k++) fill(cx - dir * 12 + dir * k - (dir < 0 ? 4 : 0), cy - 24 + k + bob,
+                                              cx - dir * 12 + dir * k + (dir > 0 ? 4 : 0), cy + 24 - k + bob, INK);
+            for (int k = 0; k < 2; k++)    // which page: two dots
+                fill(cx - 10 + k * 16, cy + 36, cx - 4 + k * 16, cy + 42, k == g.toy_page ? INK : TRACK);
+        }
+        else if (icons[i] == -1) balloon(g, cx, cy - 8 * (scale - 2) + bob, scale - 2);
         else icon(icons[i], scale, cx - UP_ICON_W * scale / 2, cy - UP_ICON_H * scale / 2 + bob);
     }
+    particles(g);                          // the love button's hearts
 }
 
 static void scene_music(const Game& g) {
@@ -1975,6 +2041,36 @@ static void hhmm(int minute, char (&out)[8]) {   // minutes after midnight -> "1
     two(minute / 60, t); cat(out, t); cat(out, ":"); two(minute % 60, t); cat(out, t);
 }
 
+// SC_PAIRS: cards face down; touch two, a pair stays up. All found: SÜPER!
+static void scene_pairs(const Game& g) {
+    static const int FACES[6] = {IC_APPLE, IC_HEART, IC_STAR, IC_MOON, IC_STRAWBERRY, IC_CARROT};
+    header(g, T(S_PAIRS), true);
+    house_button();
+    if (g.p_done_at) {
+        unicorn_front(g, M_HAPPY, 22, 2);
+        text_fit(T(S_SUPER), SCREEN_W / 2, 190, 4, YELLOW);
+        icon(IC_STAR, 5, SCREEN_W / 2 - UP_ICON_W * 5 / 2, 250);
+        particles(g);
+        return;
+    }
+    u16 back = rgb(0x6C, 0x5C, 0xE7);
+    for (int i = 0; i < g.p_n; i++) {
+        int x0, y0, x1, y1;
+        pair_rect(g.p_n, i, &x0, &y0, &x1, &y1);
+        bool up = g.p_up >> i & 1, got = g.p_got >> i & 1;
+        u16 edge = i == g.sel ? PAL[UP_ACCENT[g.look()]] : got ? rgb(0x5E, 0xE0, 0x7A) : LILAC;
+        rrect(x0, y0, x1, y1, 10, up ? INK : back, edge, 3);
+        int cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+        if (up) {
+            int s = (x1 - x0) >= 100 && (y1 - y0) >= 100 ? 5 : 4;
+            icon(FACES[g.p_face[i] % 6], s, cx - UP_ICON_W * s / 2, cy - UP_ICON_H * s / 2);
+        } else {                           // the back: a little star in the middle
+            icon(IC_STAR, 2, cx - UP_ICON_W, cy - UP_ICON_H);
+        }
+    }
+    particles(g);
+}
+
 // SC_MATH: "3 + 2 = ?" with apples to count, three answers to touch; a round of MATH_ROUND sums.
 static void scene_math(const Game& g) {
     header(g, T(S_MATH), true);
@@ -2427,7 +2523,7 @@ static void routine_help(const Game& g, int rows) {
 
 // Settings > GÜNLÜK RUTİN
 static void scene_routine(const Game& g) {
-    static const short names[RT_ROWS] = {S_QUESTIONS, S_HOLIDAY, S_TV_TEST, S_HABITS, S_BACK};
+    static const short names[RT_ROWS] = {S_QUESTIONS, S_HOLIDAY, S_TV_TEST, S_HABITS, S_LOVE_ROW, S_BACK};
     text(T(S_ROUTINE_ROW), SCREEN_W / 2, 30, 2, YELLOW);
     for (int i = 0; i < RT_ROWS; i++) {
         char v[96] = "";
@@ -2435,6 +2531,7 @@ static void scene_routine(const Game& g) {
         case RT_ON:      cat(v, !g.has_routines ? T(S_NO_PACK) : (g.s.opts & OPT_NO_ROUTINES) ? T(S_OFF) : T(S_ON)); break;
         case RT_HOLIDAY: cat(v, g.s.opts & OPT_HOLIDAY ? T(S_ON) : T(S_OFF)); break;
         case RT_TV:      cat(v, g.tv_on() ? T(S_ON) : T(S_OFF)); break;
+        case RT_LOVE:    utoa(g.s.love, v); break;   // the toy box's "I love mum and dad" presses
         }
         settings_row(g, i, T(names[i]), v, false);
     }
@@ -2698,6 +2795,85 @@ static void away_butterfly(const Game& g, int me, int f1, int f2, u32 t, int gy)
 }
 
 // night: fireflies drift and blink over the meadow; they watch, one friend has dozed off. No hops.
+// the sports balls: orange with seams, white and blue panels, white with black patches
+static void sport_ball(int kind, int x, int y) {
+    if (kind == 0) {                       // basketball
+        ellipse(x, y, 13, 13, rgb(0xF0, 0x7A, 0x22));
+        fill(x - 13, y - 1, x + 13, y + 1, FRAME); fill(x - 1, y - 13, x + 1, y + 13, FRAME);
+    } else if (kind == 1) {                // volleyball
+        ellipse(x, y, 13, 13, INK);
+        fill(x - 12, y - 4, x + 12, y - 1, rgb(0x2E, 0x6B, 0xE6)); fill(x - 10, y + 3, x + 10, y + 6, YELLOW);
+    } else {                               // football
+        ellipse(x, y, 13, 13, INK);
+        fill(x - 4, y - 4, x + 4, y + 4, BLACK);
+        fill(x - 13, y - 2, x - 9, y + 3, BLACK); fill(x + 9, y - 2, x + 13, y + 3, BLACK);
+        fill(x - 3, y - 13, x + 3, y - 10, BLACK); fill(x - 3, y + 10, x + 3, y + 13, BLACK);
+    }
+}
+// 5: basketball: she dips and tosses the ball off her nose in a high arc through the hoop on the right; it
+// drops through the net and bounces back to her, a friend cheering under the hoop
+static void away_basket(const Game& g, int me, int f1, int f2, u32 t, int gy) {
+    (void)f2;
+    int bx = burn_x(g), p = (int)(t % 2400), hx = 300 + bx, hy = gy - 140;
+    fill(hx + 34, hy - 40, hx + 40, gy, FRAME);                                  // the pole and the board
+    fill(hx + 18, hy - 48, hx + 40, hy + 8, INK); fill(hx + 22, hy - 38, hx + 34, hy - 8, rgb(0xFF, 0x5C, 0x6E));
+    int dip = p < 400 ? 2 * seg((u32)p, 100, 380) / 256 : 0;
+    int ux = 20 + bx, nx = muzzle_x(ux, 3, 0, false), ny = muzzle_y(gy, 3, dip) - 14;
+    bool in = p >= 1300 && p < 1700;
+    playmate(g, f1, in && !g.calm() ? ST_HOP : blink(M_HAPPY, t, 900), (t / 300) & 1, 186 + bx, gy - 10 + (in && !g.calm() ? arc((u32)(p - 1300), 400, 16) : 0),
+             2, true, false);
+    playmate(g, me, p >= 400 && p < 700 && !g.calm() ? ST_HOP : blink(M_HAPPY, t, 0), (t / 300) & 1, ux, gy, 3, false, false, 0, dip);
+    int x, y;
+    if (p < 400) { x = nx; y = ny + dip * 3; }
+    else if (p < 1300) { int f = (p - 400) * 256 / 900; x = lerp(nx, hx, f); y = lerp(ny, hy - 6, f) + arc((u32)(p - 400), 900, g.calm() ? 50 : 90); }
+    else if (p < 1700) { x = hx; y = lerp(hy - 6, gy - 14, (p - 1300) * 256 / 400); }
+    else { int f = (p - 1700) * 256 / 700; x = lerp(hx, nx, f); y = gy - 14 + arc((u32)(p - 1700) % 350, 350, 30); if (p >= 2350) y = ny; }
+    sport_ball(0, x, y);
+    for (int k = 0; k < 4; k++)            // the net in front of the ball, the rim on top
+        fill(hx - 16 + k * 3, hy + k * 7, hx + 16 - k * 3, hy + 2 + k * 7, k ? INK : rgb(0xF0, 0x7A, 0x22));
+}
+// 6: volleyball over a net: the hitter hops and knocks it high across, the other watches it and hops to meet it
+static void away_volley(const Game& g, int me, int f1, int f2, u32 t, int gy) {
+    int bx = burn_x(g), p = (int)(t % 2400), mx = SCREEN_W / 2 + bx;
+    onlooker(g, f2, 240 + bx, gy - 20, t);
+    bool back = p >= 1200;
+    int q = back ? p - 1200 : p, hop = g.calm() ? 0 : 26;
+    int jump = q < 300 ? arc((u32)q, 300, hop) : 0, meet = q >= 950 ? arc((u32)(q - 950), 250, hop) : 0;
+    int lx = 8 + bx, rx = 240 + bx;
+    playmate(g, me, (!back && jump) || (back && meet) ? ST_HOP : blink(M_HAPPY, t, 0), (t / 300) & 1, lx, gy + (back ? meet : jump),
+             3, false, false);
+    playmate(g, f1, (back && jump) || (!back && meet) ? ST_HOP : blink(M_HAPPY, t, 1500), (t / 300) & 1, rx, gy + (back ? jump : meet),
+             3, true, false);
+    fill(mx - 2, gy - 120, mx + 2, gy, FRAME);                                   // the net
+    for (int k = 0; k < 5; k++) fill(mx - 1, gy - 118 + k * 10, mx + 1, gy - 112 + k * 10, INK);
+    fill(mx - 4, gy - 122, mx + 4, gy - 118, INK);
+    int lnx = muzzle_x(lx, 3, 0, false), rnx = muzzle_x(rx, 3, 0, true), ny = muzzle_y(gy, 3, 0) - 30;
+    int x0 = back ? rnx : lnx, x1 = back ? lnx : rnx;
+    int x = lerp(x0, x1, q * 256 / 1200), y = ny + arc((u32)q, 1200, g.calm() ? 90 : 150);
+    sport_ball(1, x, y);
+}
+// 7: football: she kicks the ball into the goal on the right past a friend in goal who dives the wrong way;
+// the net bulges, the ball rolls back to her feet
+static void away_football(const Game& g, int me, int f1, int f2, u32 t, int gy) {
+    int bx = burn_x(g), p = (int)(t % 2400), gx = 262 + bx;
+    onlooker(g, f2, 150 + bx, gy - 24, t);
+    for (int k = 0; k < 6; k++) fill(gx + 8, gy - 96 + k * 16, gx + 96, gy - 95 + k * 16, DIM);   // the net, behind
+    for (int k = 0; k < 6; k++) fill(gx + 8 + k * 16, gy - 96, gx + 9 + k * 16, gy, DIM);
+    bool scored = p >= 1100 && p < 1700;
+    int dive = p >= 700 && p < 1700 ? (g.calm() ? 0 : arc((u32)(p - 700), 1000, 24)) : 0;
+    playmate(g, f1, dive ? ST_HOP : blink(M_IDLE, t, 700), 0, gx + 10, gy + dive, 2, true, false);   // the goalie
+    int run = p < 300 ? 12 * seg((u32)p, 0, 300) / 256 : p < 2000 ? 12 : 12 - 12 * seg((u32)p, 2000, 2400) / 256;
+    int ux = 10 + bx + run;
+    playmate(g, me, p >= 300 && p < 600 && !g.calm() ? ST_HOP : blink(M_HAPPY, t, 0), (t / 250) & 1, ux, gy, 3, false, false);
+    int fx = ux + 112, x, y;
+    if (p < 300) { x = fx; y = gy - 13; }
+    else if (p < 1100) { int f = (p - 300) * 256 / 800; x = lerp(fx, gx + 60 + (scored ? 8 : 0), f); y = gy - 13 + arc((u32)(p - 300), 800, 50); }
+    else if (p < 1700) { x = gx + 68; y = gy - 13; }
+    else { x = lerp(gx + 68, fx, (p - 1700) * 256 / 700); y = gy - 13; }
+    sport_ball(2, x, y);
+    fill(gx, gy - 100, gx + 6, gy, INK); fill(gx, gy - 100, gx + 100, gy - 94, INK);   // the posts, in front
+    if (scored) for (int k = 0; k < 3; k++) icon(IC_STAR, 2, gx + 30 + k * 22, gy - 130 - (int)((p - 1100) / 30 % 12));
+}
 static void away_fireflies(const Game& g, int me, int f1, int f2, u32 t, int gy) {
     int bx = burn_x(g);
     playmate(g, f2, ST_SLEEP, 0, 144 + bx, gy - 12, 2, false, true);
@@ -2931,7 +3107,7 @@ static void scene_away(const Game& g) {
     u32 t = now(g);
     int gy = 346 + burn_y(g);
     text(T(S_NAME_0 + g.s.character), SCREEN_W / 2, 26, 2, PAL[UP_ACCENT[me]]);   // her name, in her colours
-    if (!g.s.away_act) text(T(S_OUT_PLAYING), SCREEN_W / 2, 48, 1, DIM);
+    if (!g.s.away_act) text(T(pick == AWAY_READ ? S_READING : S_OUT_PLAYING), SCREEN_W / 2, 48, 1, DIM);
     backdrop(g);                           // the day sun, the low evening sun, or the night sky
     ground(g, night);
     if (g.s.away_act) pick = -1;           // her own activity, by day and by night
@@ -2942,6 +3118,10 @@ static void scene_away(const Game& g) {
     case 2: away_bubbles(g, me, f1, f2, t, gy); break;
     case 3: away_rope(g, me, f1, f2, t, gy); break;
     case 4: away_butterfly(g, me, f1, f2, t, gy); break;
+    case 5: away_basket(g, me, f1, f2, t, gy); break;
+    case 6: away_volley(g, me, f1, f2, t, gy); break;
+    case 7: away_football(g, me, f1, f2, t, gy); break;
+    case 8: act_read(g, me, t, gy, night); break;   // sometimes she reads on her own instead
     default: away_fireflies(g, me, f1, f2, t, gy); break;
     }
     particles(g, HEADER_Y1);               // hearts when someone taps: the friends wave back
@@ -3187,6 +3367,7 @@ void render_band(const Game& g, u16* buf, int y0, int y1) {
     case SC_MARBLE: scene_marble(g); break;
     case SC_BALLOON: scene_balloon(g); break;
     case SC_MATH: scene_math(g); break;
+    case SC_PAIRS: scene_pairs(g); break;
     case SC_DRESS: scene_dress(g); break;
     case SC_ALBUM: scene_album(g); break;
     case SC_LOUNGE: scene_lounge(g); break;

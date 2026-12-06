@@ -36,6 +36,7 @@ extern const uint8_t voice_bin_end[] asm("_binary_data_voice_bin_end");
 struct Cue { int16_t sfx, line, clip; uint8_t lang; uint32_t hush; };
 // audio_routine_stop() counts up: a routine clip queued (or playing) under an older count is not said (any more)
 static std::atomic<uint32_t> hush{0};
+static volatile bool song_on;             // a holiday song plays: taps' little tunes do not cut it short
 static I2SClass i2s;
 static QueueHandle_t cues;
 static volatile bool playing;
@@ -225,6 +226,16 @@ static void audio_task(void*) {
             }
             continue;
         }
+        if (c.sfx == up::SFX_SONG_BAYRAM || c.sfx == up::SFX_SONG_MIDSUMMER) {   // the private clip, else the tune
+            Pack pk;
+            up::Clip probe;
+            int idx = c.sfx == up::SFX_SONG_BAYRAM ? 0 : 1;
+            song_on = true;
+            bool clip = store_pack(PACK_SONGS, &pk) && up::pack_clip(pk.data, pk.len, 0, idx, &probe) &&
+                        say(pk.data, pk.len, 0, idx);
+            if (!clip && c.sfx == up::SFX_SONG_BAYRAM) Serial.println("song: no songs.bin clip 0, nothing to play");
+            if (clip || c.sfx == up::SFX_SONG_BAYRAM) { song_on = false; continue; }   // Midsommar: the tune below
+        }
         if (speak(c)) continue;
         int count = 0;
         const up::Note* notes = up::melody(c.sfx, &count);
@@ -237,6 +248,7 @@ static void audio_task(void*) {
         }
         amp_down_later();
         playing = false;
+        song_on = false;
     }
 }
 
@@ -369,6 +381,7 @@ void audio_level(int l) {                  // parent setting: 0 normal, 1 low, 2
 
 void audio_play(int sfx, int line, int lang, int clip) {
     if (level == 2 || !cues || (!sfx && !line && clip < 0)) return;
+    if (song_on && !line && clip < 0) return;   // a tap's tune under the song: dropped (her words still cut it)
     audio_wake();
     Cue c = {(int16_t)sfx, (int16_t)line, (int16_t)clip, (uint8_t)lang, hush.load()};
     xQueueOverwrite(cues, &c);

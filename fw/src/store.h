@@ -6,7 +6,7 @@
 //   config.json                       {"listener": "host:port", "token": "..."} (server/API.md)
 //   journal/                          open answers recorded while the listener was away (uploaded later)
 // None of them has to exist: then she says her lines without a name and asks nothing.
-enum { PACK_NAMES, PACK_ROUTINES, PACKS };
+enum { PACK_NAMES, PACK_ROUTINES, PACK_SONGS, PACKS };   // songs.bin: clip 0 the bayram song, 1 Midsommar
 struct Pack { const uint8_t* data; uint32_t len; };
 struct ListenerConf { char host[64]; uint16_t port; char token[80]; };
 

@@ -14,7 +14,7 @@ static Pack packs[PACKS];
 static volatile bool packs_ready;
 static ListenerConf conf;
 static bool conf_ok;
-static const char* const NAMES[PACKS] = {"voice_name.bin", "routines_tr.bin"};
+static const char* const NAMES[PACKS] = {"voice_name.bin", "routines_tr.bin", "songs.bin"};
 
 // a private file, from the card if it has one, else from LittleFS (opened for reading)
 static File open_private(const char* name) {

@@ -49,6 +49,12 @@ static void tap_set(Game& g, int x, int row) {   // a settings row, turning to i
     g.input(IN_TOUCH, x, SET_Y0 + set_row_slot(n, row) * SET_ROW_H + 18);
 }
 // Oyna opens the toy box; the stars card is top left
+static void tap_toy(Game& g, int toy) {   // in the toy box: to the toy's page, then its tile
+    int cx, cy;
+    if (!toy_on(toy, g.toy_page)) { toy_at(TOY_PAGE, &cx, &cy); g.input(IN_TOUCH, cx, cy); }
+    toy_at(toy, &cx, &cy);
+    g.input(IN_TOUCH, cx, cy);
+}
 static void play_stars(Game& g) { tap_menu(g, MENU_PLAY); g.input(IN_TOUCH, 68, 148); }
 // feeding is two taps now: the menu, then one of three big snacks
 static void feed(Game& g, int t = TREAT_APPLE) { tap_menu(g, MENU_FEED); g.input(IN_TOUCH, 61 + t * 122, 200); }
@@ -457,7 +463,7 @@ TEST(render_band_matches_render) {
             m.s.opts |= OPT_NO_BEDTIME;                                // night colours here, not bedtime
             m.set_wall(at(2026, 7, 1, hour, 0));
             tap_menu(m, MENU_PLAY);
-            if (toy > 0) m.input(IN_TOUCH, toy, 264);
+            if (toy > 0) tap_toy(m, toy == 184 ? TOY_MARBLE : TOY_BALLOON);
             for (int t = 0; t < 45; t++) {                             // tilted about, between steps too
                 m.set_tilt(t / 9 % 2 ? 80 : -80); m.tick(130);
                 if (t % 3 == 0) { CHECK(bands_match(m, 22)); CHECK(bands_match(m, 7)); }
@@ -740,7 +746,7 @@ TEST(event_shake) {
 TEST(melodies_are_short_and_audible) {
     const u8 tune[3] = {0, 1, 2};
     set_echo(tune, 3);
-    for (int id = SFX_NONE + 1; id < SFX_COUNT; id++) {
+    for (int id = SFX_NONE + 1; id < SFX_SONG_MIDSUMMER; id++) {   // the cues (the songs are checked below)
         int n = 0;
         const Note* m = melody(id, &n);
         CHECK(m != 0);
@@ -752,6 +758,11 @@ TEST(melodies_are_short_and_audible) {
         }
         CHECK(total > 0 && total <= 1500);
     }
+    int sn = 0, total = 0;                 // Små grodorna: the tune twice, about 15 s; the bayram song is a private clip
+    const Note* song = melody(SFX_SONG_MIDSUMMER, &sn);
+    for (int i = 0; i < sn; i++) { total += song[i].ms; CHECK(song[i].hz == 0 || (song[i].hz >= 500 && song[i].hz <= 900)); }
+    CHECK(total > 12000 && total < 18000);
+    CHECK(melody(SFX_SONG_BAYRAM, &sn) == 0 && sn == 0);
     int n = 7;
     CHECK(melody(SFX_NONE, &n) == 0 && n == 0);
     CHECK(melody(99, &n) == 0);
@@ -1410,23 +1421,26 @@ TEST(toy_box_routes) {
     tap_menu(g, MENU_PLAY);
     EQ(g.scene, SC_TOYS);
     g.tick(100);
-    for (int i = 0; i < TOY_COUNT; i++) { EQ(g.sel, i); g.input(IN_NEXT, 0, 0); }   // BOOT walks all seven tiles
+    for (int i : {0, 1, 2, 3, 4, 5, (int)TOY_PAGE, (int)TOY_HOME}) { EQ(g.sel, i); g.input(IN_NEXT, 0, 0); }   // page one's tiles
     EQ(g.sel, 0);
     g.input(IN_TOUCH, 184, 148); EQ(g.scene, SC_MUSIC); g.input(IN_TOUCH, 320, 40); EQ(g.scene, SC_HOME);
     tap_menu(g, MENU_PLAY);
-    g.input(IN_TOUCH, 68, 264); EQ(g.scene, SC_CLOUD); g.input(IN_TOUCH, 320, 40);
+    tap_toy(g, TOY_CLOUD); EQ(g.scene, SC_CLOUD); g.input(IN_TOUCH, 320, 40);
     tap_menu(g, MENU_PLAY);
-    g.input(IN_TOUCH, 184, 264); EQ(g.scene, SC_MARBLE); g.input(IN_TOUCH, 320, 40);
+    tap_toy(g, TOY_MARBLE); EQ(g.scene, SC_MARBLE); g.input(IN_TOUCH, 320, 40);
     tap_menu(g, MENU_PLAY);
-    g.input(IN_TOUCH, 300, 264); EQ(g.scene, SC_BALLOON); g.input(IN_TOUCH, 320, 40);
+    tap_toy(g, TOY_BALLOON); EQ(g.scene, SC_BALLOON); g.input(IN_TOUCH, 320, 40);
     tap_menu(g, MENU_PLAY);
-    for (int i = 0; i < 5; i++) g.input(IN_NEXT, 0, 0);
-    g.input(IN_SELECT, 0, 0); EQ(g.scene, SC_BALLOON);   // BOOT to the sixth tile, PWR opens it
+    for (int i = 0; i < 6; i++) g.input(IN_NEXT, 0, 0);
+    EQ(g.sel, TOY_PAGE); g.input(IN_SELECT, 0, 0); EQ(g.toy_page, 1);   // BOOT to the arrow, PWR turns the page
+    for (int i : {(int)TOY_HOME, (int)TOY_CLOUD, (int)TOY_MARBLE}) { g.input(IN_NEXT, 0, 0); EQ(g.sel, i); }   // page two's
+    g.input(IN_NEXT, 0, 0);
+    g.input(IN_SELECT, 0, 0); EQ(g.scene, SC_BALLOON);   // BOOT to the balloon, PWR opens it
     g.input(IN_TOUCH, 320, 40);
     tap_menu(g, MENU_PLAY);
     g.input(IN_TOUCH, 242, 380); EQ(g.scene, SC_HOME);   // the home tile below
     tap_menu(g, MENU_PLAY);
-    g.input(IN_TOUCH, 126, 380); EQ(g.scene, SC_MATH); g.input(IN_TOUCH, 320, 40);   // the sums beside it
+    tap_toy(g, TOY_MATH); EQ(g.scene, SC_MATH); g.input(IN_TOUCH, 320, 40);   // the sums beside it
     tap_menu(g, MENU_PLAY);
     g.input(IN_TOUCH, 300, 148); EQ(g.scene, SC_DRESS); g.input(IN_TOUCH, 320, 40);
     tap_menu(g, MENU_PLAY);
@@ -1436,6 +1450,14 @@ TEST(toy_box_routes) {
     g.input(IN_TOUCH, HOUSE_X0, HOUSE_Y1); EQ(g.scene, SC_HOME);
     tap_menu(g, MENU_PLAY);
     g.input(IN_TOUCH, 242, 380); EQ(g.scene, SC_HOME);   // the house card
+    tap_menu(g, MENU_PLAY);
+    EQ(g.toy_page, 0);                     // the box opens on its first page again
+    tap_toy(g, TOY_PAIRS); EQ(g.scene, SC_PAIRS); g.input(IN_TOUCH, 320, 40);
+    tap_menu(g, MENU_PLAY);
+    u16 love = g.s.love;
+    for (int i = 0; i < 3; i++) tap_toy(g, TOY_LOVE);
+    EQ(g.scene, SC_TOYS); EQ(g.s.love, love + 3);   // "I love mum and dad": counted, the box stays
+    g.input(IN_TOUCH, 320, 40);
     tap_menu(g, MENU_PLAY);
     run(g, MODE_IDLE_MS + 200);
     EQ(g.scene, SC_HOME);                  // nobody chose: back home
@@ -1476,6 +1498,102 @@ TEST(music_garden_echoes_the_tune_once) {
     for (int t = 0; t < 40; t++) { u32 f = g.tick(100); CHECK(!(f & F_SOUND)); }   // no echo after exit
 }
 
+// The holiday songs: on the first day of a bayram and on Midsommarafton, once, the first time she is seen at
+// home awake; a save and load later the same day does not play it again, nor does the second day.
+TEST(holiday_songs_once_on_the_day) {
+    auto heard = [](Game& g, int steps) {
+        int got = SFX_NONE;
+        for (int i = 0; i < steps; i++) { g.screen_on = 1; g.tick(100); int s = g.take_sfx(); if (s == SFX_SONG_BAYRAM || s == SFX_SONG_MIDSUMMER) got = s; }
+        return got;
+    };
+    Game g = hatched();
+    g.set_wall(at(2027, 3, 9, 10, 0));         // Ramazan Bayramı 2027, the first day
+    EQ(g.song(), SFX_SONG_BAYRAM);
+    EQ(heard(g, 50), SFX_SONG_BAYRAM);
+    EQ(heard(g, 50), SFX_NONE);
+    u8 buf[SAVE_SIZE]; g.save(buf);
+    Game h; h.init(4); CHECK(h.load(buf, SAVE_SIZE));
+    h.set_wall(at(2027, 3, 9, 11, 0));
+    EQ(heard(h, 50), SFX_NONE);                // (saved: not again after a restart)
+    h.set_wall(at(2027, 3, 10, 10, 0));
+    EQ(h.song(), SFX_NONE);                    // the second day: lanterns, no song
+    Game m = hatched();
+    m.set_wall(at(2026, 6, 19, 12, 0));        // Midsommarafton 2026 (a Friday)
+    EQ(heard(m, 50), SFX_SONG_MIDSUMMER);
+    m.set_wall(at(2027, 6, 25, 12, 0)); EQ(m.song(), SFX_SONG_MIDSUMMER);   // 2027's Friday
+    m.set_wall(at(2027, 6, 26, 12, 0)); EQ(m.song(), SFX_NONE);
+}
+
+// Now and then (by day, a trusted clock, half an hour apart) she watches a yellow-and-navy match on a little TV.
+TEST(she_watches_the_match) {
+    Game g = hatched();
+    g.set_wall(at(2026, 12, 5, 15, 0));        // a Saturday afternoon
+    auto watch = [&](Game& h, int steps) {
+        for (int i = 0; i < steps && h.idle_act != IDLE_MATCH; i++) { h.screen_on = 1; h.idle_ms = 0; h.tick(100); }
+        return h.idle_act == IDLE_MATCH;
+    };
+    CHECK(watch(g, 6000));
+    CHECK(g.facing == (g.pet_x >= 0 ? -1 : 1));   // turned to the TV
+    run(g, 1000); shot(g, "55_match");
+    while (g.clock_ms - (g.idle_end - MATCH_MS) < MATCH_GOAL_MS + 500) g.tick(100);
+    shot(g, "56_match_goal");
+    run(g, MATCH_MS);
+    CHECK(g.idle_act != IDLE_MATCH);
+    CHECK(!watch(g, 3000));                    // not again so soon
+    Game n = hatched();
+    n.s.opts |= OPT_NO_BEDTIME;
+    n.set_wall(at(2026, 12, 5, 22, 0));        // not at night
+    CHECK(!watch(n, 3000));
+}
+
+// The pairs: a wrong pair turns back after a peek, a found one stays; all found earns a star, and a round with
+// few misses deals more cards next time.
+TEST(find_the_pairs) {
+    Game g = hatched();
+    tap_menu(g, MENU_PLAY);
+    tap_toy(g, TOY_PAIRS);
+    EQ(g.scene, SC_PAIRS); EQ(g.p_n, 6);
+    shot(g, "52_pairs");
+    auto twin = [&](int i) { for (int j = 0; j < g.p_n; j++) if (j != i && g.p_face[j] == g.p_face[i]) return j; return -1; };
+    int a = 0, other = 1;
+    while (g.p_face[other] == g.p_face[a]) other++;
+    auto touch = [&](int i) { int x0, y0, x1, y1; pair_rect(g.p_n, i, &x0, &y0, &x1, &y1); g.input(IN_TOUCH, (x0 + x1) / 2, (y0 + y1) / 2); };
+    touch(a); touch(other);                // not a pair
+    EQ(g.p_miss, 1); CHECK(g.p_up >> other & 1);
+    touch(twin(a));                        // ignored while the wrong pair shows
+    CHECK(!(g.p_up >> twin(a) & 1));
+    run(g, PAIRS_PEEK_MS + 200);
+    EQ(g.p_up, 0);                         // both back over
+    u16 stars = g.s.stars;
+    for (int i = 0; i < g.p_n; i++)
+        if (!(g.p_got >> i & 1)) { touch(i); touch(twin(i)); }
+    CHECK(g.p_done_at); EQ(g.s.stars, stars + 1); EQ(g.p_level, 1);
+    shot(g, "53_pairs_done");
+    run(g, PAIRS_DONE_MS + 200);
+    EQ(g.scene, SC_HOME);
+    tap_menu(g, MENU_PLAY);
+    tap_toy(g, TOY_PAIRS);
+    EQ(g.p_n, 8);                          // a good round: more cards
+    shot(g, "54_pairs_eight");
+    g.input(IN_NEXT, 0, 0); EQ(g.sel, 1);  // BOOT moves, PWR turns
+    g.input(IN_SELECT, 0, 0); CHECK(g.p_up >> 1 & 1);
+}
+
+// A v10 save (172 bytes) loads into v11 with no love presses and no song day yet.
+TEST(save_v10_loads_into_v11) {
+    Game g = hatched();
+    g.s.care_days = 12; g.s.stars = 9;
+    u8 buf[SAVE_SIZE];
+    g.save(buf);
+    buf[0] = 10;
+    u32 c = 2166136261u;
+    for (u32 i = 0; i < SAVE_V10_SIZE - 4; i++) c = (c ^ buf[i]) * 16777619u;
+    std::memcpy(buf + SAVE_V10_SIZE - 4, &c, 4);
+    Game h; h.init(4);
+    CHECK(h.load(buf, SAVE_V10_SIZE));
+    EQ(h.s.version, SAVE_VERSION); EQ(h.s.care_days, 12); EQ(h.s.stars, 9); EQ(h.s.love, 0); EQ(h.s.song_day, 0);
+}
+
 TEST(sums_for_a_child_who_knows_her_numbers) {
     for (u32 seed = 1; seed < 300; seed++) {   // every sum: answers from 0 up, three different ones, one right
         Game g = hatched(seed);
@@ -1493,7 +1611,7 @@ TEST(sums_for_a_child_who_knows_her_numbers) {
     Game g = hatched();
     EQ(g.m_level, 1);                          // she starts at sums to 10
     tap_menu(g, MENU_PLAY);
-    g.input(IN_TOUCH, 126, 380); EQ(g.scene, SC_MATH);
+    tap_toy(g, TOY_MATH); EQ(g.scene, SC_MATH);
     int happy = g.stat(HAPPY);
     for (int q = 0; q < MATH_ROUND; q++) {
         int a = g.m_a, b = g.m_b, wrong = (g.m_ok + 1) % 3;
@@ -1648,7 +1766,7 @@ TEST(stars_unlock_accessories) {
     EQ(g.acc_new, 0);
     Game m = hatched();                         // a good round of sums earns a star too
     tap_menu(m, MENU_PLAY);
-    m.input(IN_TOUCH, 126, 380);
+    tap_toy(m, TOY_MATH);
     for (int q = 0; q < MATH_ROUND; q++) { m.input(IN_TOUCH, SCREEN_W / 6 + m.m_ok * SCREEN_W / 3, 350); run(m, MATH_NEXT_MS + 200); }
     EQ(m.s.stars, 1);
 }
@@ -1701,7 +1819,7 @@ TEST(accessory_follows_every_pose) {
 TEST(tilt_a_cloud) {
     Game g = hatched();
     tap_menu(g, MENU_PLAY);
-    g.input(IN_TOUCH, 68, 264);
+    tap_toy(g, TOY_CLOUD);
     EQ(g.scene, SC_CLOUD);
     int stats[NSTATS];
     for (int i = 0; i < NSTATS; i++) stats[i] = g.stat(i);
@@ -1734,7 +1852,7 @@ TEST(roll_the_ball) {
     tap_menu(g, MENU_PLAY);
     g.tick(100);
     shot(g, "24_toy_box");
-    g.input(IN_TOUCH, 184, 264);
+    tap_toy(g, TOY_MARBLE);
     EQ(g.scene, SC_MARBLE);
     int stats[NSTATS];
     for (int i = 0; i < NSTATS; i++) stats[i] = g.stat(i);
@@ -1781,7 +1899,7 @@ TEST(roll_the_ball) {
     EQ(g.scene, SC_HOME);                  // the round ends at home, as the cloud's does
     for (int i = 0; i < NSTATS; i++) CHECK(g.stat(i) >= stats[i] - 2 * DECAY_HUNGER);   // no costs
     Game h = hatched();                    // nobody plays at all: the same end, nothing lost
-    tap_menu(h, MENU_PLAY); h.input(IN_TOUCH, 184, 264);
+    tap_menu(h, MENU_PLAY); tap_toy(h, TOY_MARBLE);
     for (int t = 0; t < CLOUD_MS / 100 - 1; t++) { h.set_tilt(60); h.tick(100); CHECK(h.cloud_x >= MARBLE_X0 && h.cloud_x <= MARBLE_X1); }
     EQ(h.scene, SC_MARBLE);                // tilting alone keeps the round going to its end
     h.tick(200);
@@ -1791,7 +1909,7 @@ TEST(roll_the_ball) {
 TEST(balloon_ride) {
     Game g = hatched();
     tap_menu(g, MENU_PLAY);
-    g.input(IN_TOUCH, 300, 264);
+    tap_toy(g, TOY_BALLOON);
     EQ(g.scene, SC_BALLOON);
     int stats[NSTATS];
     for (int i = 0; i < NSTATS; i++) stats[i] = g.stat(i);
@@ -1815,7 +1933,7 @@ TEST(balloon_ride) {
     EQ(g.scene, SC_HOME);                  // the round ends at home, as the cloud's does
     for (int i = 0; i < FEATHERS; i++) CHECK(g.fea[i].state >= 2);   // every ring flown through or drifting off: no loss
     Game r = hatched();                    // a whole round by touch: at each ring in turn
-    tap_menu(r, MENU_PLAY); r.input(IN_TOUCH, 300, 264);
+    tap_menu(r, MENU_PLAY); tap_toy(r, TOY_BALLOON);
     for (int n = 0; r.scene == SC_BALLOON && n < 200; n++) {
         for (int i = 0; i < FEATHERS; i++)
             if (r.fea[i].state == 1) { r.input(IN_TOUCH, r.fea[i].x, 300); break; }
@@ -1828,7 +1946,7 @@ TEST(balloon_ride) {
     EQ(r.landed, FEATHERS);                // every ring can be reached in time
     for (int i = 0; i < NSTATS; i++) CHECK(g.stat(i) >= stats[i] - 2 * DECAY_HUNGER);   // no costs either
     Game h = hatched();                    // nobody steers: the rings off her path just drift away
-    tap_menu(h, MENU_PLAY); h.input(IN_TOUCH, 300, 264);
+    tap_menu(h, MENU_PLAY); tap_toy(h, TOY_BALLOON);
     for (int t = 0; t < CLOUD_MS / 100 - 1; t++) { h.set_tilt(60); h.tick(100); }
     EQ(h.scene, SC_BALLOON);
     h.tick(200);
@@ -1848,7 +1966,7 @@ TEST(modes_end_when_time_is_up) {
 
 TEST(review_fixes_feature_round) {
     Game g = hatched();
-    tap_menu(g, MENU_PLAY); g.input(IN_TOUCH, 68, 264);
+    tap_menu(g, MENU_PLAY); tap_toy(g, TOY_CLOUD);
     for (int t = 0; t < CLOUD_MS / 100 - 1; t++) { g.set_tilt(60); g.tick(100); }
     EQ(g.scene, SC_CLOUD);                 // tilting alone keeps the round going to its end
     g.tick(200);
@@ -2184,7 +2302,7 @@ TEST(warm_reunion_after_a_long_gap) {
 }
 
 TEST(save_layout_v6) {
-    EQ(SAVE_SIZE, 172);
+    EQ(SAVE_SIZE, 176);
     Save s;
     EQ((int)((u8*)&s.memory_day - (u8*)&s), 36);   // older fields keep their place
     EQ((int)((u8*)&s.bed10 - (u8*)&s), 47);        // v7's bedtime sits in v6's (zero) pad byte
@@ -2192,7 +2310,8 @@ TEST(save_layout_v6) {
     EQ((int)((u8*)&s.r_day - (u8*)&s), 52);        // and the rest comes after v7's checksum
     EQ((int)((u8*)&s.r_ans_bath - (u8*)&s), 124);  // v9's bath fields after v8's checksum
     EQ((int)((u8*)&s.r_asked - (u8*)&s), 132);     // v10's 32-bit masks after v9's checksum
-    EQ((int)((u8*)&s.check - (u8*)&s), 168);
+    EQ((int)((u8*)&s.love - (u8*)&s), 168);        // v11's love count and song day after v10's checksum
+    EQ((int)((u8*)&s.check - (u8*)&s), 172);
     Game g = hatched();                            // a v6 save (52 bytes) loads with the defaults
     g.s.care_days = 20; g.s.party_year = 26;
     u8 buf[SAVE_SIZE];
@@ -4155,7 +4274,7 @@ int main() {
         T(minigame_joy_does_not_depend_on_the_score), T(minigame_stars_keep_coming),
         T(event_play_refused_when_tired), T(event_sleep_until_rested), T(event_sleep_woken_early),
         T(event_wash_dissolves_messes), T(messes_follow_cleanliness),
-        T(event_pet_hearts_and_rationed_happiness), T(event_info_from_the_header), T(render_band_matches_render), T(bedtime_reaches_the_toys_and_the_egg), T(mirror_colours_keep_her_name), T(night_light_after_bedtime), T(sums_for_a_child_who_knows_her_numbers), T(stars_unlock_accessories), T(the_mornings_weather_card), T(the_calendar_days),
+        T(event_pet_hearts_and_rationed_happiness), T(event_info_from_the_header), T(render_band_matches_render), T(bedtime_reaches_the_toys_and_the_egg), T(mirror_colours_keep_her_name), T(night_light_after_bedtime), T(find_the_pairs), T(holiday_songs_once_on_the_day), T(she_watches_the_match), T(save_v10_loads_into_v11), T(sums_for_a_child_who_knows_her_numbers), T(stars_unlock_accessories), T(the_mornings_weather_card), T(the_calendar_days),
         T(idle_life_blinks_walks_and_hit_box_follows), T(needy_unicorn_stays_put),
         T(cosmetics_pause_while_the_screen_is_dark),
         T(screen_turns_off_and_first_touch_only_wakes), T(menu_strip_takes_the_nearest_button),

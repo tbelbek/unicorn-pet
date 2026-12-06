@@ -43,7 +43,7 @@ int main(int argc, char** argv) {
     g.s.accessory = ACC_BOW;
     g.play_ms = PLAY_LIMIT_MS;
     while (g.scene != SC_AWAY) g.tick(100);
-    static const char* const NAMES[] = {"ball", "seesaw", "bubbles", "rope", "butterfly"};
+    static const char* const NAMES[AWAY_PICKS] = {"ball", "seesaw", "bubbles", "rope", "butterfly", "basketball", "volleyball", "football", "reading"};
     struct Shot { const char* suffix; int hour; } shots[] = {{"", 11}, {"_evening", 18}};
     for (int p = 0; p <= AWAY_PICKS; p++)
         for (const Shot& sh : shots) {

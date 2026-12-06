@@ -49,7 +49,7 @@ bool Game::load(const u8* data, u32 len) {
     if (!data || len < 1) return false;
     u32 size = data[0] == 1 ? SAVE_V1_SIZE : data[0] == 2 ? SAVE_V2_SIZE : data[0] == 3 ? SAVE_V3_SIZE
              : data[0] == 4 ? SAVE_V4_SIZE : data[0] == 5 ? SAVE_V5_SIZE : data[0] == 6 ? SAVE_V6_SIZE
-             : data[0] == 7 ? SAVE_V7_SIZE : data[0] == 8 ? SAVE_V8_SIZE : data[0] == 9 ? SAVE_V9_SIZE
+             : data[0] == 7 ? SAVE_V7_SIZE : data[0] == 8 ? SAVE_V8_SIZE : data[0] == 9 ? SAVE_V9_SIZE : data[0] == 10 ? SAVE_V10_SIZE
              : data[0] == SAVE_VERSION ? SAVE_SIZE : 0;
     if (!size || len < size) return false;
     u32 check;
@@ -166,7 +166,8 @@ void Game::set_stat(int i, int v) {
 static const u8 VOICE_OF[SFX_COUNT] = {
     V_NONE, V_NONE, V_HELLO, V_YUM, V_PLAY, V_BATH, V_SLEEPY, V_AWAKE, V_TIRED,   // NONE TAP HATCH .. REFUSE
     V_NONE, V_GIGGLE, V_NONE, V_YAY, V_BYE, V_NONE, V_HELLO,                      // INFO PET POP CHEER BYE KNOCK HELLO
-    V_NONE, V_NONE, V_NONE, V_NONE, V_NONE, V_PRETTY, V_NONE, V_REST};             // NOTE1-3 CHOOSE LAND DRESS ECHO CHARGE
+    V_NONE, V_NONE, V_NONE, V_NONE, V_NONE, V_PRETTY, V_NONE, V_REST,              // NOTE1-3 CHOOSE LAND DRESS ECHO CHARGE
+    V_NONE, V_NONE};                                                                // the songs
 enum { VOICE_GAP_MS = 1500, VOICE_REPEAT_MS = 8000 };   // never over each other; the same line not again soon
 
 void Game::cue(int id, int line) {
@@ -399,6 +400,15 @@ void Game::come_back() {                   // she walks in from the left
 }
 
 // Every look at the away screen shows another game with her friends: never the same one twice running.
+// Now and then she watches a match: by day (10:00 to the evening), with a trusted clock, at most once in
+// MATCH_GAP_MS of screen time, and likelier at weekends.
+bool Game::match_due() {
+    Cal c = today();
+    if (!c.known || c.minute < 10 * 60 || c.minute >= 21 * 60 || bedtime()) return false;
+    if (match_at && since(match_at) < MATCH_GAP_MS) return false;
+    return crandom() % 100 < (c.wday >= 5 ? 40u : 15u);
+}
+
 void Game::away_next() { away_pick = (u8)((away_pick + 1 + crandom() % (AWAY_PICKS - 1)) % AWAY_PICKS); }
 
 void Game::wake() {
@@ -455,7 +465,7 @@ void Game::check_bedtime() {
     else if (scene == SC_LOUNGE) doze(false);                          // on the lounger: just lies back
     else if (scene == SC_TOYS || scene == SC_GAME || scene == SC_MUSIC || scene == SC_CLOUD || scene == SC_DRESS ||
              scene == SC_MARBLE || scene == SC_BALLOON || scene == SC_FEED || scene == SC_ALBUM || scene == SC_INFO ||
-             scene == SC_MATH)
+             scene == SC_MATH || scene == SC_PAIRS)
         doze(true);                        // still playing at sleep time: the game ends, she nods off where she stands
 }
 
@@ -709,6 +719,15 @@ static u32 easter(int y) {                 // Western Easter Sunday (Anonymous G
 
 // Ramazan and Kurban Bayrami move with the moon: Diyanet's dates (first day, days). Add a year as it is announced.
 static const struct { u16 y; u8 m, d, n; } BAYRAM[] = {{2026, 3, 20, 3}, {2026, 5, 27, 4}, {2027, 3, 9, 3}, {2027, 5, 16, 4}};
+
+int Game::song() const {                   // the first day of a bayram, Midsommarafton
+    Cal c = today();
+    if (!c.known) return SFX_NONE;
+    u32 jun19 = day_number(c.year, 6, 19);
+    if (c.day == jun19 + (4 - wday_of(jun19) + 7) % 7) return SFX_SONG_MIDSUMMER;
+    for (auto& b : BAYRAM) if (b.y == c.year && c.day == day_number(b.y, b.m, b.d)) return SFX_SONG_BAYRAM;
+    return SFX_NONE;
+}
 
 int Game::fest() const {
     Cal c = today();
@@ -1081,6 +1100,9 @@ void Game::acc_news() {
         wx_card_at = clock_ms ? clock_ms : 1;
         dirty = 1;
     }
+    int song = scene == SC_HOME && screen_on && c.known && s.song_day != c.day && !bedtime() && !greeting && !party
+               ? this->song() : SFX_NONE;   // the holiday's song: once, the first time she is seen at home that day
+    if (song) { s.song_day = c.day; want_save = 1; cue(song); burst(P_NOTE, SCREEN_W / 2 + pet_x, 170, 6); dirty = 1; }
     if (!acc_new || scene != SC_HOME || !screen_on) return;
     if (!acc_new_at) { acc_new_at = clock_ms ? clock_ms : 1; burst(P_SPARKLE, 90, 150, 6); cue(SFX_CHEER); dirty = 1; }
     else if (clock_ms - acc_new_at >= ACC_NEW_MS) { acc_new = 0; acc_new_at = 0; dirty = 1; }
@@ -1110,6 +1132,46 @@ void Game::math_answer(int i) {
     dirty = 1;
 }
 
+void Game::pairs_new() {
+    static const u8 N[3] = {6, 8, 12};
+    p_n = N[p_level];
+    for (int i = 0; i < p_n; i++) p_face[i] = (u8)(i / 2);
+    for (int i = p_n - 1; i > 0; i--) {    // shuffle
+        int j = (int)(crandom() % (u32)(i + 1));
+        u8 f = p_face[i]; p_face[i] = p_face[j]; p_face[j] = f;
+    }
+    p_up = p_got = 0;
+    p_first = p_second = 0xFF;
+    p_miss = 0;
+    p_peek_at = p_done_at = 0;
+    sel = 0;
+    dirty = 1;
+}
+
+void Game::pairs_flip(int i) {
+    if (i < 0 || i >= p_n || p_done_at || p_peek_at || (p_up >> i & 1)) return;   // (a wrong pair is showing)
+    p_up |= (u16)(1u << i);
+    dirty = 1;
+    if (p_first == 0xFF) { p_first = (u8)i; cue(SFX_TAP); return; }
+    p_second = (u8)i;
+    if (p_face[p_first] != p_face[i]) { p_miss++; p_peek_at = clock_ms ? clock_ms : 1; cue(SFX_TAP); return; }
+    p_got |= (u16)(1u << p_first | 1u << i);
+    p_first = p_second = 0xFF;
+    int x0, y0, x1, y1;
+    pair_rect(p_n, i, &x0, &y0, &x1, &y1);
+    burst(P_STAR, (x0 + x1) / 2, (y0 + y1) / 2, 5);
+    if (p_got != (u16)((1u << p_n) - 1)) { cue(SFX_DRESS); return; }
+    p_done_at = clock_ms ? clock_ms : 1;   // all found: a cheer, a star, bigger or smaller next time
+    s.stat[HAPPY] = (u16)clamp(s.stat[HAPPY] + TREAT_HAPPY);
+    add_star();
+    int pairs = p_n / 2;
+    if (p_miss <= pairs && p_level < 2) p_level++;
+    else if (p_miss > pairs * 2 && p_level > 0) p_level--;
+    burst(P_CONFETTI, SCREEN_W / 2, 200, 10);
+    cue(SFX_CHEER);
+    want_save = 1;
+}
+
 void Game::open_toy(int toy) {             // Oyna's toy box
     switch (toy) {
     case TOY_MATH:
@@ -1118,6 +1180,22 @@ void Game::open_toy(int toy) {             // Oyna's toy box
         if (m_level > 2) m_level = 1;
         math_new();
         go(SC_MATH);
+        break;
+    case TOY_PAIRS:
+        p_level = p_level > 2 ? 0 : p_level;
+        pairs_new();
+        go(SC_PAIRS);
+        break;
+    case TOY_LOVE:                         // not a game: hearts, and one more for the parents to see
+        if (s.love < 0xFFFF) s.love++;     // (saved with the next save, not a flash write per press)
+        burst(P_HEART, 242, 264, 8);
+        cue(SFX_PET);
+        dirty = 1;
+        return;
+    case TOY_PAGE:
+        toy_page ^= 1;
+        sel = TOY_PAGE;
+        dirty = 1;
         break;
     case TOY_STARS: start_stars(); return;
     case TOY_MUSIC:
@@ -1265,10 +1343,19 @@ void Game::mode_input(int type, int x, int y) {
             for (int i = 0; i < TOY_COUNT; i++) {
                 int cx, cy;
                 toy_at(i, &cx, &cy);
-                if (iabs(x - cx) <= 52 && iabs(y - cy) <= 52) { press(i); open_toy(i); return; }
+                if (toy_on(i, toy_page) && iabs(x - cx) <= 52 && iabs(y - cy) <= 52) { press(i); open_toy(i); return; }
             }
-        } else if (type == IN_NEXT) { sel = (u8)((sel + 1) % TOY_COUNT); dirty = 1; cue(SFX_TAP); }
+        } else if (type == IN_NEXT) {      // BOOT: the next tile on this page
+            do sel = (u8)((sel + 1) % TOY_COUNT); while (!toy_on(sel, toy_page));
+            dirty = 1;
+            cue(SFX_TAP);
+        }
         else { press(sel); open_toy(sel); }                         // PWR or shake: the highlighted toy
+        break;
+    case SC_PAIRS:                         // touch a card; BOOT moves, PWR turns the highlighted one
+        if (type == IN_TOUCH) { int i = pair_at(p_n, x, y); if (i >= 0) pairs_flip(i); }
+        else if (type == IN_NEXT) { sel = (u8)((sel + 1) % p_n); dirty = 1; cue(SFX_TAP); }
+        else if (type == IN_SELECT) pairs_flip(sel);
         break;
     case SC_MATH:                          // three answers along the bottom; BOOT moves, PWR picks
         if (type == IN_TOUCH) { if (y >= MATH_Y0 && y <= MATH_Y1) math_answer(x * 3 / SCREEN_W); }
@@ -1343,8 +1430,9 @@ void Game::act(int item) {
         go(SC_FEED);
         cue(SFX_TAP);
         return;
-    case MENU_PLAY:                        // the toy box: stars, music, cloud, mirror
+    case MENU_PLAY:                        // the toy box, from its first page
         sel = 0;
+        toy_page = 0;
         go(SC_TOYS);
         cue(SFX_TAP);
         return;
@@ -1427,6 +1515,7 @@ void Game::input(int type, int x, int y) {
         routine_input(type, x, y);
         break;
     case SC_TOYS: case SC_MUSIC: case SC_CLOUD: case SC_DRESS: case SC_MARBLE: case SC_BALLOON: case SC_MATH:
+    case SC_PAIRS:
         mode_input(type, x, y);
         break;
     case SC_WASH:                          // pop the foam puffs (the bath finishes either way)
@@ -1682,6 +1771,12 @@ void Game::step() {
             idle_end = clock_ms + TRICK_MS[k];
             trick_at = stamp();
             changed = true;
+        } else if (idle_act == IDLE_NONE && due(idle_next) && lively && !visitor && match_due()) {
+            idle_act = IDLE_MATCH;         // the TV on the side with more room, and she turns to it
+            idle_end = clock_ms + MATCH_MS;
+            match_at = stamp();
+            facing = (i8)(pet_x >= 0 ? -1 : 1);
+            changed = true;
         } else if (idle_act == IDLE_NONE && due(idle_next)) {
             u32 r = crandom() % 100;
             if (r < 40 || !lively) {
@@ -1718,6 +1813,10 @@ void Game::step() {
             case IDLE_RAINBOW: if (p == (u32)len - 300) burst(P_SPARKLE, SCREEN_W / 2 + pet_x, 150, 4); break;
             case IDLE_SHOW:    if (p == (u32)len / 2) burst(P_CONFETTI, SCREEN_W / 2 + pet_x, 200, 8); break;
             }
+            changed = true;
+        } else if (idle_act == IDLE_MATCH && !due(idle_end)) {   // the match: a goal, and she cheers
+            u32 p = clock_ms - (idle_end - MATCH_MS);
+            if (p >= MATCH_GOAL_MS && p < MATCH_GOAL_MS + STEP_MS) burst(P_CONFETTI, SCREEN_W / 2 + pet_x, 160, 8);
             changed = true;
         } else if (idle_act != IDLE_NONE && due(idle_end)) {
             idle_act = IDLE_NONE;
@@ -1981,6 +2080,14 @@ void Game::scene_timers() {
     case SC_PLAY:   if (scene_ms >= CELEBRATE_MS) go(SC_HOME); break;
     case SC_FEED:   if (scene_ms >= FEED_PICK_MS) eat(sel); break;
     case SC_TOYS: case SC_MUSIC: case SC_CLOUD: case SC_DRESS: case SC_MARBLE: case SC_BALLOON: case SC_MATH:
+    case SC_PAIRS:
+        if (scene == SC_PAIRS && p_done_at) { if (clock_ms - p_done_at >= PAIRS_DONE_MS) go(SC_HOME); break; }
+        if (scene == SC_PAIRS && p_peek_at && clock_ms - p_peek_at >= PAIRS_PEEK_MS) {   // not a pair: back over
+            p_up &= (u16)~(1u << p_first | 1u << p_second);
+            p_first = p_second = 0xFF;
+            p_peek_at = 0;
+            dirty = 1;
+        }
         if (scene == SC_MATH && m_done_at && clock_ms - m_done_at >= MATH_DONE_MS) { go(SC_HOME); break; }
         if (scene == SC_MATH && m_right_at && !m_done_at && clock_ms - m_right_at >= MATH_NEXT_MS) {
             if (++m_n < MATH_ROUND) math_new();
@@ -2491,6 +2598,7 @@ void Game::routine_page_input(int type, int x, int y) {
         touched(K_TV_TEST);
         break;
     case RT_HABITS:  set_page = PG_HABITS; break;
+    case RT_LOVE:    break;                // a count to read
     case RT_BACK:    set_page = PG_MAIN; set_row = SET_ROUTINE; break;
     }
     want_save = 1;

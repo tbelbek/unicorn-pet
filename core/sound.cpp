@@ -1,10 +1,10 @@
 // Melodies for each sound cue: short square-wave tunes, played by the ES8311 on the board
-// and by Web Audio in the emulator. Kept under ~1.2 s so they never get in the way.
+// and by Web Audio in the emulator. Kept under ~1.2 s so they never get in the way (the holiday songs aside).
 #include "unicorn.h"
 
 namespace up {
 
-enum { C4 = 262, E4 = 330, G4 = 392, A4 = 440, C5 = 523, D5 = 587, E5 = 659, G5 = 784, A5 = 880,
+enum { C4 = 262, E4 = 330, G4 = 392, A4 = 440, C5 = 523, D5 = 587, E5 = 659, F5 = 698, G5 = 784, A5 = 880,
        C6 = 1047, D6 = 1175, E6 = 1319, G6 = 1568, C7 = 2093, REST = 0 };
 
 static const Note TAP[] = {{C6, 40}};
@@ -42,11 +42,25 @@ void set_echo(const u8* flowers, int n) {
     }
 }
 
+// Små grodorna (traditional, Midsommar): the tune twice, eighths of 240 ms, each note let go 30 ms early so
+// repeated notes stay apart. From the C major transcription (trillian.mit.edu/~jc, Scand/Denmark).
+#define N(f, ms) {f, (ms) - 30}, {REST, 30}
+#define GRODA_HALF(a) N(E5, 360), N(E5, 120), N(E5, 240), N(a, 240), N(E5, 360), N(E5, 120), N(E5, 240), N(a, 240)
+#define GRODA \
+    N(G5, 240), GRODA_HALF(G5), N(A5, 240), N(G5, 240), N(F5, 240), N(E5, 240), N(D5, 480), {REST, 240}, N(F5, 240), \
+    N(D5, 360), N(D5, 120), N(D5, 240), N(F5, 240), N(D5, 360), N(D5, 120), N(D5, 240), N(F5, 240), \
+    N(G5, 240), N(F5, 240), N(E5, 240), N(D5, 240), N(C5, 480), {REST, 240}
+static const Note GRODORNA[] = {GRODA, GRODA};
+#undef GRODA
+#undef GRODA_HALF
+#undef N
+
 #define TUNE(t) {t, (int)(sizeof(t) / sizeof(t[0]))}
 static const struct { const Note* notes; int count; } TUNES[SFX_COUNT] = {
     {0, 0}, TUNE(TAP), TUNE(HATCH), TUNE(EAT), TUNE(PLAY), TUNE(WASH), TUNE(SLEEP), TUNE(WAKE),
     TUNE(REFUSE), TUNE(INFO), TUNE(PET), TUNE(POP), TUNE(CHEER), TUNE(BYE), TUNE(KNOCK), TUNE(HELLO),
     TUNE(NOTE1), TUNE(NOTE2), TUNE(NOTE3), TUNE(CHOOSE), TUNE(LAND), TUNE(DRESS), {0, 0}, TUNE(CHARGE),
+    TUNE(GRODORNA), {0, 0},
 };
 
 const Note* melody(int sfx, int* count) {

@@ -220,7 +220,8 @@ test("toy box: music, tilt-a-cloud and the mirror", () => {
   assert.ok(w.up_tick(0) & 8, "a flower sings");
   w.up_input(IN.TOUCH, 320, 40);
   tapMenu(1);
-  w.up_input(IN.TOUCH, 68, 264);
+  w.up_input(IN.TOUCH, 126, 380);                    // the arrow: the toy box's second page
+  w.up_input(IN.TOUCH, 68, 148);                     // its first tile, the cloud
   assert.equal(w.up_scene(), SC.CLOUD);
   const x0 = w.up_cloud_x();
   for (let i = 0; i < 10; i++) { w.up_set_tilt(100); w.up_tick(100); }

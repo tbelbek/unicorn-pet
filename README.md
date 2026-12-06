@@ -48,11 +48,13 @@ Needs Homebrew `llvm` and `lld` (`brew install llvm lld`); no emscripten.
 | Egg pick | four eggs, one per character, each in her colours with her own pattern (rainbow stripes, stars on violet, candy dots, waves); tap one to lift it and her face peeks out above the heart; tap it again or the heart to keep it. The choice is saved, and an old save keeps its unicorn |
 | Egg | every tap wobbles it and a crack spreads; after five taps (or shakes), or one minute, the shell splits, confetti flies and her face grows in |
 | Besle (feed) | apple, strawberry and carrot in turn, eaten from a bowl bite by bite with flying crumbs: hunger +35%, happiness +3% |
-| Oyna (play) | a toy box: stars, the music garden, the mirror, the cloud, the marble, the balloon, sums and the house. Every mode has the house button and ends by itself (time's up, or 12 s with nobody playing) |
+| Oyna (play) | a toy box in two pages. The first: stars, the music garden, the mirror, sums, the pairs and a big heart (**ANNE BABA**, below); the second: the three tilt games (cloud, marble, balloon). The arrow turns the page, the house is on both; BOOT walks the tiles of the page you are on. Every mode has the house button and ends by itself (time's up, or 12 s with nobody playing) |
 | Music garden | three singing flowers (C, E, G). Tap up to six; after a short pause she sings your tune back as one melody, with notes floating up |
 | Cloud | tilt the toy (or the emulator's slider / a phone) to steer her cloud under six falling feathers for 15 s; touching the left/right third works too |
 | Mirror | try on a bow, flower or tiara (the arrow tile turns the page); it follows her head through every pose and is saved. Four more are earned with routine stars: a party hat at 7, a star clip at 14, a flower wreath at 21, a wizard hat at 30. A locked one shows its star count and wiggles when touched, and a newly opened one is announced on the home screen. Beside her, the four eggs' unicorns: a touch puts on that one's colours (Gece's wings included) and keeps her own name; her own face brings her own colours back |
 | Stars, or shake the toy | **Yıldız yakala** (the house button goes home early): 15 s of popping big rising stars (touch, PWR on the selected star, or a shake), then she jumps after a ball and the stars are counted. Happiness +30% whatever the score (stars are for fun, not a grade); energy −10%, a bit hungrier and dirtier; refuses below 15% energy |
+| Pairs (Eşini bul) | memory cards: 6 face down (three pairs) at first, then 8, then 12. Touch two; a pair stays up with a sparkle, two that differ turn back after a second. All found: SÜPER! and a star; few misses deal more cards next time, many fewer |
+| ANNE BABA ♥ | not a game: "I love mum and dad". Each press sends up hearts and a giggle and adds one to a count the parents see under settings > GÜNLÜK RUTİN > SEVİYORUM (kept in the save, written with the next save rather than on every press) |
 | Sums (1+2) | five questions a round, adding and taking away with apples to count (taken-away apples are crossed out) and three answers to tap or pick with BOOT/PWR. A wrong answer wiggles and she tries again; three right in a round earns a star. Sums start within 10; four or five right moves up to 20, two or fewer down (to 5) |
 | Uyut (sleep) | lies down, the screen turns to night colours and a folded patchwork quilt waits: the first touch (or shake, or PWR) pulls it over her up to her chin, otherwise she tucks herself in after 4 s. While anyone is looking she dreams, a little animated cloud every 8 s: the first dream is something she did that day (her snack, bath bubbles, stars, songs, the cloud ride, her bow or tiara, hearts, the butterfly), the others anything from 14 dreams (a rainbow, a friend, the ball, the moon, the egg she came from, her garden...), never the same twice in a night. Energy refills in ~2 h; she wakes by herself, or on the next touch or shake |
 | Yıka (wash) | bubbles rise, the rainbow messes on the floor dissolve, a sparkle at the end: clean 100%, happiness +3%. Three foam puffs can be popped by touch for 5 s (time enough for a five-year-old); pop all three for a bubble crown (the wash ends the same either way) |
@@ -103,6 +105,9 @@ night costs nothing.
 - Only one celebration shows at a time, never on the door while she is away, and each is marked
   done as it starts, so a reboot does not repeat it.
 
+- **The match:** now and then, by day (10:00 to 21:00, with a trusted clock), she turns to a little TV with a
+  yellow-and-navy match on it and waves a yellow-and-navy flag; after a few seconds there is a goal (GOL!) and
+  confetti. At most once in 30 minutes of screen time, likelier at weekends. No club's badge, just the colours.
 - **Tricks she learns:** ten of them, one after another over the days together: humming (day 3,
   notes float up, no sound), a bow (5), a twirl (7), a dance (14), a rainbow arching behind her
   (21), blowing bubbles (30), tossing a star and catching it (45), a ball bouncing on her nose (60),
@@ -157,7 +162,8 @@ second and the battery level every 30 s. The emulator has a battery slider and a
 
 After **10 minutes** of screen-on play she finishes what she is doing, says "İŞİM VAR!" and walks
 off to play with her friends for **30 minutes**. A look at the screen shows a short game with them (a ball,
-the see-saw, bubbles, a skipping rope, a butterfly; fireflies at night), a different one each time, instead of
+the see-saw, bubbles, a skipping rope, a butterfly, basketball, volleyball over a net, football with a friend in
+goal; fireflies at night), a different one each time, and sometimes she sits reading a book on her own instead, instead of
 a countdown to keep checking: it goes dark after 8 s, and a tap only sends a heart (it does not keep the screen
 on or bring her back early). Her needs are frozen while she is out. The next touch after the break brings her back ("GELDİM!"). A 15-minute
 break with the screen dark resets the counter. The state is saved the moment she leaves, so
@@ -299,8 +305,18 @@ and the parent page is mocked when no listener is set (SAYFADA DEĞİŞTİR, EŞ
 ```sh
 uv run --with numpy python tools/voice.py --personal   # fw/personal/voice_name.bin + config.json (listener, token)
 uv run --with numpy python tools/voice.py --routines   # fw/personal/routines_tr.bin
+python3 tools/song.py --bayram <file> --start 0:42 --len 25   # fw/personal/songs.bin (optional, below)
 pio run -d fw -t uploadfs                              # fw/personal/ -> the toy's LittleFS (once; updates keep it)
 ```
+
+**The holiday songs.** On the first day of each Ramazan and Kurban Bayramı, and on Midsommarafton, she sings
+once, the first time she is seen at home awake that day (not again after a restart; the volume setting
+applies; a tap's little tune does not cut the song short, her words do). Midsommar has its own square-wave
+*Små grodorna* (a traditional tune) in the firmware. The bayram song is yours to supply: `tools/song.py` cuts the
+part you choose from an audio file you own, fades and levels it and stores it as `songs.bin` clip 0 (a second
+`--midsommar <file> --start .. --len ..` adds clip 1, which then plays instead of the square-wave tune). Nothing is
+downloaded and the file stays private like the others; without it the bayram day just has its lanterns. Music at
+the toy's 16 kHz sounds a little dull. The bayram dates are Diyanet's, in `core/game.cpp` `BAYRAM[]` (to 2027).
 
 They come from `~/.config/unicorn-pet/personal.json` (the child's name, its pronunciation, the listener's
 address and token; `python3 server/listener.py --setup` adds the last two) and are gitignored: no child's

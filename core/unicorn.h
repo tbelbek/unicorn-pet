@@ -31,7 +31,10 @@ enum Flags { F_REDRAW = 1, F_SCREEN_ON = 2, F_SAVE = 4, F_SOUND = 8,   // F_SOUN
 // Sound cues. The melodies live in sound.cpp so the board and the emulator play the same notes.
 enum Sfx { SFX_NONE, SFX_TAP, SFX_HATCH, SFX_EAT, SFX_PLAY, SFX_WASH, SFX_SLEEP, SFX_WAKE, SFX_REFUSE,
            SFX_INFO, SFX_PET, SFX_POP, SFX_CHEER, SFX_BYE, SFX_KNOCK, SFX_HELLO,
-           SFX_NOTE1, SFX_NOTE2, SFX_NOTE3, SFX_CHOOSE, SFX_LAND, SFX_DRESS, SFX_ECHO, SFX_CHARGE, SFX_COUNT };
+           SFX_NOTE1, SFX_NOTE2, SFX_NOTE3, SFX_CHOOSE, SFX_LAND, SFX_DRESS, SFX_ECHO, SFX_CHARGE,
+           SFX_SONG_MIDSUMMER,   // Små grodorna (a square-wave tune; songs.bin clip 1 wins on the board)
+           SFX_SONG_BAYRAM,      // songs.bin clip 0 only: a private file, nothing without it
+           SFX_COUNT };
 struct Note { u16 hz, ms; };             // hz = 0 is a rest
 const Note* melody(int sfx, int* count);
 void set_echo(const u8* flowers, int n);   // SFX_ECHO plays these flowers' notes back as one tune
@@ -58,7 +61,8 @@ enum Scene { SC_EGG, SC_HATCH, SC_HOME, SC_EAT, SC_PLAY, SC_WASH, SC_SLEEP, SC_I
              SC_LOUNGE,                                              // plugged in: on the sun lounger
              SC_ASK,                                                 // a routine question: a picture, then listening
              SC_MARBLE, SC_BALLOON,                                  // two more tilt games in the toy box
-             SC_MATH };                                              // adding and taking away
+             SC_MATH,                                                // adding and taking away
+             SC_PAIRS };                                             // find the pairs (memory cards)
 // The mirror's colour tiles: one per egg's unicorn, two either side of her (left column first, top to bottom).
 enum { LOOK_TILE = 60, LOOK_Y0 = 130, LOOK_DY = 100, LOOK_XL = 4, LOOK_XR = SCREEN_W - 4 - LOOK_TILE };
 inline int look_at(int x, int y) {         // the tile under a touch, or -1
@@ -67,10 +71,31 @@ inline int look_at(int x, int y) {         // the tile under a touch, or -1
     return col < 0 || row < 0 || row > 1 ? -1 : col * 2 + row;
 }
 inline bool tilt_game(int sc) { return sc == SC_CLOUD || sc == SC_MARBLE || sc == SC_BALLOON; }   // fed by set_tilt()
-enum Toy { TOY_STARS, TOY_MUSIC, TOY_DRESS, TOY_CLOUD, TOY_MARBLE, TOY_BALLOON, TOY_MATH, TOY_HOME, TOY_COUNT };   // the tilt games share a row
-inline void toy_at(int i, int* cx, int* cy) {   // a toy's tile centre: three rows of three, then sums and the house
-    *cx = i == TOY_MATH ? 126 : i == TOY_HOME ? 242 : 68 + (i % 3) * 116;
-    *cy = 148 + (i / 3) * 116;
+// The toy box has two pages of six tiles (the tilt games, played less, on the second), then the page arrow and
+// the house on both. TOY_LOVE is no game: "I love mum and dad", counted for the parents (Save.love).
+enum Toy { TOY_STARS, TOY_MUSIC, TOY_DRESS, TOY_MATH, TOY_PAIRS, TOY_LOVE,   // page one
+           TOY_CLOUD, TOY_MARBLE, TOY_BALLOON,                              // page two
+           TOY_PAGE, TOY_HOME, TOY_COUNT, TOY_PER_PAGE = 6 };
+inline bool toy_on(int i, int page) { return i >= TOY_PAGE || (i < TOY_PER_PAGE) == (page == 0); }
+inline void toy_at(int i, int* cx, int* cy) {   // a tile's centre: two rows of three, then the arrow and the house
+    int k = i < TOY_PER_PAGE ? i : i - TOY_PER_PAGE;
+    *cx = i == TOY_PAGE ? 126 : i == TOY_HOME ? 242 : 68 + (k % 3) * 116;
+    *cy = i >= TOY_PAGE ? 380 : 148 + (k / 3) * 116;
+}
+enum { PAIRS_Y0 = 100, PAIRS_Y1 = 400 };
+// The pairs' cards: 6 in three columns, 8 or 12 in four, filling PAIRS_Y0..PAIRS_Y1 with 8 px gaps.
+inline void pair_rect(int n, int i, int* x0, int* y0, int* x1, int* y1) {
+    int cols = n == 6 ? 3 : 4, rows = n / cols, w = (SCREEN_W - 8) / cols, h = (PAIRS_Y1 - PAIRS_Y0) / rows;
+    *x0 = 8 + (i % cols) * w; *x1 = *x0 + w - 8;
+    *y0 = PAIRS_Y0 + (i / cols) * h; *y1 = *y0 + h - 8;
+}
+inline int pair_at(int n, int x, int y) {   // the card under a touch, or -1
+    for (int i = 0; i < n; i++) {
+        int x0, y0, x1, y1;
+        pair_rect(n, i, &x0, &y0, &x1, &y1);
+        if (x >= x0 && x < x1 && y >= y0 && y < y1) return i;
+    }
+    return -1;
 }
 enum Accessory { ACC_NONE, ACC_BOW, ACC_FLOWER, ACC_TIARA,
                  ACC_PARTY, ACC_STARCLIP, ACC_WREATH, ACC_WIZARD,   // earned with her routine's stars (ACC_STARS)
@@ -95,6 +120,7 @@ enum Mood { M_IDLE, M_HAPPY, M_HUNGRY, M_SLEEPY, M_SAD };
 enum Menu { MENU_FEED, MENU_PLAY, MENU_SLEEP, MENU_WASH, MENU_COUNT };
 enum Treat { TREAT_APPLE, TREAT_STRAWBERRY, TREAT_CARROT, TREAT_COUNT };
 enum Idle { IDLE_NONE, IDLE_BLINK, IDLE_WALK, IDLE_HOP,
+            IDLE_MATCH,             // now and then: a yellow-and-navy match on a little TV, waving the flag
             // tricks, in the order she learns them (TRICK_DAYS)
             IDLE_HUM, IDLE_BOW, IDLE_TWIRL, IDLE_DANCE, IDLE_RAINBOW, IDLE_BUBBLES, IDLE_JUGGLE, IDLE_BALANCE,
             IDLE_MAGIC, IDLE_SHOW, IDLE_END };
@@ -134,7 +160,7 @@ enum { WX_CARD_MS = 8000 };              // the morning's weather card, the firs
 enum { WEATHER_MS = 12 * 3600000,       // a reading counts until the next one is due
        COLD_C = 5 };                       // at or below this outside: the woolly hat
 // the daily routine page: questions on/off, holiday mode, TV test mode, the week's stars
-enum RoutineRow { RT_ON, RT_HOLIDAY, RT_TV, RT_HABITS, RT_BACK, RT_ROWS };
+enum RoutineRow { RT_ON, RT_HOLIDAY, RT_TV, RT_HABITS, RT_LOVE, RT_BACK, RT_ROWS };   // RT_LOVE: the count, to read
 // Settings pages, and the WiFi setup flow (the toy shows a QR code for a temporary network of its
 // own; the parent picks the home network and types its password on the phone).
 enum SetPage { PG_MAIN, PG_CLOCK, PG_BED, PG_HUB, PG_WIFI, PG_WSTART, PG_WSESSION, PG_WHELP, PG_WLIST, PG_WFORGET,
@@ -171,7 +197,8 @@ enum {
     AWAY_MS = 30 * 60000,                // how long she stays out (powered time)
     REST_RESET_MS = 15 * 60000,          // this long with the screen dark counts as a break
     AWAY_SCREEN_OFF_MS = 8000,           // the away screen goes dark quickly (a game with friends to watch, then rest)
-    AWAY_PICKS = 5,                      // day/evening vignettes of her playing out (night has one of its own)
+    AWAY_PICKS = 9, AWAY_READ = 8,       // day/evening vignettes of her playing out (night has one of its own);
+                                         // the last: reading on her own, the three before it ball games
     LEAVE_MS = 4600, RETURN_MS = 3000,
     STEP_MS = 100,                       // simulation step; render interpolates between steps
     WALK_RANGE = 40, WALK_SPEED = 2,     // px from centre / px per step (20 px/s)
@@ -190,6 +217,7 @@ enum {
     VISIT_FIRST_MS = 8000, VISIT_EVERY_MS = 12000, VISIT_MS = 4000,   // butterfly neighbour
     MUSIC_MS = 20000, NOTES = 6, ECHO_WAIT_MS = 1500, ECHO_GAP_MS = 300,   // music garden
     MATH_ROUND = 5, MATH_NEXT_MS = 1400, MATH_SHAKE_MS = 450, MATH_DONE_MS = 3000,   // sums: a round of five
+    PAIRS_MAX = 12, PAIRS_PEEK_MS = 1000, PAIRS_DONE_MS = 3000,   // the pairs
     CLOUD_MS = 15000, FEATHERS = 6, FEATHER_EVERY_MS = 2000, FEATHER_FALL = 6,   // tilt-a-cloud
     CLOUD_Y = 310, CLOUD_SPEED = 24, CLOUD_CATCH = 48, TILT_STALE_MS = 500,   // speed: px a step at most
     // roll-the-ball: speeds in 1/16 px a step; the tilt is the push, an eighth of the speed rubs off every step
@@ -210,6 +238,7 @@ enum {
     LOUNGE_IDLE_MS = 10000,              // plugged in at home: back to the lounger after this long
     PLUG_QUIET_MS = 5000,                // re-plugged this soon (a loose cable): no fanfare
     TRICK_GAP_MS = 12000,                // at most one trick this often
+    MATCH_MS = 12000, MATCH_GAP_MS = 30 * 60000, MATCH_GOAL_MS = 7000,   // the match: how long, how often, the goal
     NPART = 16,
 };
 
@@ -262,12 +291,14 @@ struct Save {
     u8 look;                  //      her colours, picked in the mirror: 0 her own, else another egg's character + 1
     u8 lamp;                  //      night light after she falls asleep at bedtime: 0 = 10 min, LAMP_OFF, 2 = 20, 3 = 30
     u8 spare10;
+    u16 love;                 // v11: presses of the toy box's "I love mum and dad" (the parents see it)
+    u16 song_day;             //      local day her holiday song last played (once on the day)
     u32 check;                // FNV-1a over everything above
 };
-enum { SAVE_VERSION = 10, SAVE_SIZE = sizeof(Save), SAVE_V1_SIZE = 24, SAVE_V2_SIZE = 28, SAVE_V3_SIZE = 32,
+enum { SAVE_VERSION = 11, SAVE_SIZE = sizeof(Save), SAVE_V1_SIZE = 24, SAVE_V2_SIZE = 28, SAVE_V3_SIZE = 32,
        SAVE_V4_SIZE = 40, SAVE_V5_SIZE = 40, SAVE_V6_SIZE = 52, SAVE_V7_SIZE = 56, SAVE_V8_SIZE = 128,
-       SAVE_V9_SIZE = 136, BIRTH_CHOSEN = 1, HOL_MAX = 4 };
-static_assert(sizeof(Save) == 172, "the save layout is stored: change it only with a new version");
+       SAVE_V9_SIZE = 136, SAVE_V10_SIZE = 172, BIRTH_CHOSEN = 1, HOL_MAX = 4 };
+static_assert(sizeof(Save) == 176, "the save layout is stored: change it only with a new version");
 static_assert(Q_BATH == 11 && Q_HAPPY == 12 && Q_COUNT <= 31, "the save's bits: Q_BATH, then Q_HAPPY, then the newer ones");
 enum Activity { ACT_NONE, ACT_COLOR, ACT_LEGO, ACT_READ, ACT_DOLLS, ACT_COUNT };   // Save::away_act
 inline bool q_open(int q) { return Q_KIND[q] == QK_OPEN; }
@@ -353,6 +384,11 @@ struct Game {
     u16 foam_at[3], flower_at[3];          // scene_ms of the last pop / note per target
     // sums (SC_MATH): a + b or a - b, three answers (m_ok the right one), question m_n of MATH_ROUND
     u8 m_a, m_b, m_op, m_ans[3], m_ok, m_n, m_right, m_tries, m_level, m_bad;
+    // the pairs (SC_PAIRS): p_n cards, p_face a picture each (pairs), p_up bit = face up, p_got bit = found
+    u8 p_n, p_face[PAIRS_MAX], p_first, p_second, p_miss, p_level;
+    u16 p_up, p_got;
+    u32 p_peek_at, p_done_at;
+    u8 toy_page;                           // the toy box's page (runtime only)
     u8 dress_page, acc_new, acc_locked;    // the mirror's page; a newly unlocked accessory (shown at home); a locked tap
     u32 acc_new_at, acc_locked_at;
     u16 wx_day;                            // the local day the morning's weather card was shown
@@ -376,6 +412,7 @@ struct Game {
     u8 party, party_arg;                  // a celebration on the home screen right now (Party)
     u8 idle_count, trick_next;            // every second idle moment may be a trick, in turn
     u32 trick_at;                         // when the last trick started (0 = none yet)
+    u32 match_at;                         // when the last match started (0 = none yet)
     u32 pet_saved_at;                     // petting gains are saved at most once a minute
     // WiFi setup: the platform runs the radio and reports back; the core draws every screen
     u8 wifi_stage, wifi_req, wifi_arg, wifi_count, wifi_sel, qr_side;
@@ -617,8 +654,12 @@ public:
         int a = 1 + dress_page * DRESS_PER_PAGE + tile - 1;
         return a < ACC_COUNT ? a : -1;
     }
+    int song() const;                      // today's holiday song (SFX_SONG_*), or SFX_NONE
+    bool match_due();                      // time for a match on the TV (consumes a random number)
     void math_new();                       // the next sum, at m_level (0: to 5, 1: to 10, 2: to 20)
     void math_answer(int i);
+    void pairs_new();                      // a fresh deal: 6, 8 or 12 cards by p_level
+    void pairs_flip(int i);                // a card touched
     void home_result(bool at_home) { home_req = 0; if (at_home) home_at = clock_ms ? clock_ms : 1; }   // platform
 private:
     void routine_input(int type, int x, int y);
