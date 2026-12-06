@@ -292,6 +292,12 @@ day "what made you happy today?". The schedule is `SCHEDULE` in `tools/routines.
   no join for an answer; unplugging drops the link. The clock sync, a firmware update, the listener and a
   parent's WiFi setup share one radio (`wifi_join`/`wifi_leave` count the users; the setup waits until
   nobody holds it). The policy is `Game::link()`, covered by the host tests.
+- **ANNE BABA on Telegram (optional):** the toy posts its heart count in `/v1/status`, once the presses have
+  paused for 20 s (one WiFi try, then it waits for the next sync). When the count went up, the listener sends
+  "❤️ “Annemi babamı çok seviyorum” butonuna N kez basıldı (toplam M)" to a Telegram chat. Add
+  `"telegram_token"` (from @BotFather) and `"telegram_chat"` (and `"telegram_thread"` for a forum topic) to
+  `~/.config/unicorn-pet/personal.json` and restart the listener; the bot token stays on the Mac, never on the
+  toy, and the message carries no name. The count also shows on the parent page (oyuncak).
 - Without the packs (or with routines switched off) nothing of this happens: the game is as before.
 
 In the emulator the routine runs on emulated time: the panel's **GÜNLÜK RUTİN** box shows the question

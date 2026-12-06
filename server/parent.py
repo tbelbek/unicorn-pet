@@ -131,7 +131,8 @@ def toy_report(state, body, today=None):
     st = state["toy"]
     st.update(rev=toy_rev, last_seen=datetime.now().astimezone().isoformat(timespec="seconds"))
     for k, ok in (("battery", lambda v: type(v) is int and -1 <= v <= 100), ("plugged", lambda v: type(v) is bool),
-                  ("fw", lambda v: type(v) is int and v >= 0), ("update", lambda v: type(v) is int and v >= 0)):
+                  ("fw", lambda v: type(v) is int and v >= 0), ("update", lambda v: type(v) is int and v >= 0),
+                  ("love", lambda v: type(v) is int and 0 <= v <= 0xFFFF)):   # the toy box's ANNE BABA presses
         if ok(body.get(k)):
             st[k] = body[k]
     day = body.get("day")
@@ -443,7 +444,8 @@ def tab_oyuncak(state):
             ("Pil", "—" if bat in (None, -1) else f"%{bat}"),
             ("Şarjda", {True: "evet", False: "hayır"}.get(t.get("plugged"), "—")),
             ("Yazılım sürümü", t.get("fw", "—")),
-            ("Güncelleme", f"sürüm {t['update']} hazır (oyuncağın ayarlarından kurulur)" if t.get("update") else "yok")]
+            ("Güncelleme", f"sürüm {t['update']} hazır (oyuncağın ayarlarından kurulur)" if t.get("update") else "yok"),
+            ("“Annemi babamı seviyorum”", f"{t['love']} kez" if type(t.get("love")) is int else "—")]
     return f'''{_pending(state)}<form method="post" action="/settings"><input type="hidden" name="_tab" value="oyuncak">
 <div class="card"><label>Dil <select name="lang">{lang}</select></label>
 <label>Ses <select name="volume">{vol}</select></label>

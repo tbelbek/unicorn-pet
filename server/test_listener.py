@@ -551,5 +551,45 @@ class HolidayCap(unittest.TestCase):
         self.assertFalse(parent._valid("holiday_ranges", five))
 
 
+class LoveButton(unittest.TestCase):
+    """The toy box's ANNE BABA presses: counted in the status, new ones sent to Telegram once."""
+
+    def test_news_counts_only_new_presses(self):
+        self.assertEqual(L.love_news(None, 40), 0)    # the first report: nothing to compare
+        self.assertEqual(L.love_news(40, 43), 3)
+        self.assertEqual(L.love_news(43, 43), 0)
+        self.assertEqual(L.love_news(43, 10), 0)      # an older save restored: no message, the count follows it
+        self.assertIn("3 kez", L.love_text(3, 43))
+        self.assertIn("toplam 43", L.love_text(3, 43))
+
+    def test_status_keeps_the_count(self):
+        s = P.new_state()
+        P.toy_report(s, {"rev": 0, "settings": {}, "love": 12}, today="2026-12-06")
+        self.assertEqual(s["toy"]["love"], 12)
+        P.toy_report(s, {"rev": 0, "settings": {}, "love": "lots"}, today="2026-12-06")
+        self.assertEqual(s["toy"]["love"], 12)        # a wrong type is ignored
+        self.assertIn("12 kez", P.tab_oyuncak(s))
+
+    def test_telegram_needs_a_token_and_never_blocks(self):
+        self.assertIsNone(L.telegram({}, "x"))
+        self.assertIsNone(L.telegram({"telegram_token": "t"}, "x"))
+        sent = []
+
+        class Fake:
+            def __init__(self, req, timeout): sent.append((req.full_url, req.data))
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def read(self): return b"{}"
+        real, L.urllib.request.urlopen = L.urllib.request.urlopen, Fake
+        try:
+            th = L.telegram({"telegram_token": "TOKEN", "telegram_chat": "-100", "telegram_thread": 7}, "hi")
+            th.join(2)
+        finally:
+            L.urllib.request.urlopen = real
+        self.assertEqual(len(sent), 1)
+        self.assertTrue(sent[0][0].endswith("/botTOKEN/sendMessage"))
+        self.assertIn(b"message_thread_id=7", sent[0][1])
+
+
 if __name__ == "__main__":
     unittest.main()

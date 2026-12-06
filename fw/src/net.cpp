@@ -27,6 +27,7 @@ struct Snap {                              // the core's state for /v1/status, r
     u16 r_day, r_ans[Q_COUNT];
     int rday_now;                          // her routine day now (Game::rday_now), -1 = no trusted clock
     int battery, fw, update, stars;
+    int love;                              // ANNE BABA presses, settled (20 s after the last), -1 not yet known
     bool plugged, valid;
 };
 struct Result { uint8_t kind, answer; uint16_t present; uint32_t rev; Settings page; SyncMark mark; };
@@ -250,6 +251,7 @@ static String status_json(const Snap& sn, const Settings& st, u32 rev) {
     s["volume"] = st.v[K_VOLUME]; s["brightness"] = st.v[K_BRIGHTNESS];
     s["play_min"] = st.v[K_PLAY_MIN]; s["break_min"] = st.v[K_BREAK_MIN];
     s["calm"] = st.v[K_CALM] != 0; s["shake"] = st.v[K_SHAKE] != 0;
+    if (sn.love >= 0) doc["love"] = sn.love;   // the listener sends new presses to the parents' Telegram
     doc["battery"] = sn.battery; doc["plugged"] = sn.plugged; doc["fw"] = sn.fw; doc["update"] = sn.update;
     JsonObject day = doc["day"].to<JsonObject>();
     JsonArray ans = day["answers"].to<JsonArray>();
@@ -351,6 +353,13 @@ static void drop_link() {                  // under `talk`: the clock task may b
     xSemaphoreGive(talk);
 }
 
+// The love button: a burst of presses is reported once, 20 s after the last press, with one try at the
+// network (the next status carries the total anyway); while it waits the toy does not light-sleep.
+enum { LOVE_QUIET_MS = 20000 };
+static volatile bool love_job;
+static int love_live = -1;
+static uint32_t love_at;
+
 static void net_task(void*) {
     uint32_t last_sync = 0, retry_at = 0;
     bool synced_once = false;
@@ -365,9 +374,9 @@ static void net_task(void*) {
             home_probe = (held && WiFi.status() == WL_CONNECTED) || wifi_home_scan(copy, n) ? 2 : 3;
         }
         int w = want;
-        bool jobs = answer_job.full || tv_job.full;
+        bool jobs = answer_job.full || tv_job.full || love_job;
         if (!conf_ok && answer_job.full) no_listener(answer_job);   // no config.json: nobody to ask
-        if (!conf_ok) { tv_job.full = false; continue; }
+        if (!conf_ok) { tv_job.full = false; love_job = false; continue; }
         if (held && WiFi.status() != WL_CONNECTED) drop_link();   // the link dropped (a router restart): join again below
         if (!jobs && w == LINK_OFF) {
             if (held) drop_link();
@@ -387,6 +396,7 @@ static void net_task(void*) {
                 retry_at = millis() + RETRY_MS;
                 if (answer_job.full) no_listener(answer_job);
                 tv_job.full = false;
+                love_job = false;                  // one try: the next status brings the presses
                 continue;
             }
             synced_once = false;
@@ -394,6 +404,7 @@ static void net_task(void*) {
         xSemaphoreTake(talk, portMAX_DELAY);
         bool talked = false;
         if (answer_job.full) talked |= do_answer(answer_job);
+        if (love_job) { love_job = false; talked = true; }   // the status below carries the new total
         if (tv_job.full) {
             char at[32];
             iso(tv_job.local_s, snap.utc_offset, at, sizeof at);
@@ -452,7 +463,7 @@ void net_answer(int question, int kind, const uint8_t* wav, uint32_t len) {
 }
 void net_tv_sample(const uint8_t* wav, uint32_t len) { hand_over(tv_job, 0, LK_TV, wav, len); }
 bool net_sample_waiting() { return tv_job.full; }
-bool net_busy() { return held || joining || answer_job.full || tv_job.full || home_probe == 1; }
+bool net_busy() { return held || joining || answer_job.full || tv_job.full || love_job || love_at || home_probe == 1; }
 
 void net_poll(Game& g, uint32_t now) {
     static uint32_t last_snap, last_nets;
@@ -473,9 +484,19 @@ void net_poll(Game& g, uint32_t now) {
         snap.plugged = g.plugged;
         snap.fw = g.fw_version;
         snap.update = g.update_waiting() ? g.update_ver : 0;
+        if (love_live < 0) { love_live = g.s.love; snap.love = love_live; }   // at boot: settled, nothing to tell
         snap.valid = true;
         if (!last_nets || now - last_nets >= 10000) { last_nets = now ? now : 1; nets_n = wifi_known(nets, WIFI_KNOWN_MAX); }
         xSemaphoreGive(mx);
+    }
+    if (love_live >= 0 && g.s.love != love_live) { love_live = g.s.love; love_at = now ? now : 1; }
+    if (love_at && now - love_at >= LOVE_QUIET_MS) {   // the burst is over: settle it and report once
+        love_at = 0;
+        xSemaphoreTake(mx, portMAX_DELAY);
+        snap.love = love_live;
+        xSemaphoreGive(mx);
+        love_job = true;
+        if (task) xTaskNotifyGive(task);
     }
     // the radio policy; the WiFi setup (or one about to start) takes the radio from everyone
     int w = g.wifi_req == WREQ_START ? LINK_OFF : g.link(net_sample_waiting());

@@ -97,6 +97,44 @@ def load_config():
     return cfg
 
 
+# ---------------------------------------------------------------- telegram
+
+def love_news(before, after):
+    """How many ANNE BABA presses are new since the last status: 0 for the first report (nothing to compare)
+    and when the count went down (an older save restored)."""
+    return after - before if type(before) is int and type(after) is int and after > before else 0
+
+
+def love_text(n, total):   # no child's name: bot messages are not end-to-end encrypted
+    return f"❤️ “Annemi babamı çok seviyorum” butonuna {n} kez basıldı (toplam {total})"
+
+
+def telegram(cfg, text):
+    """One message via the parent's own bot (personal.json: telegram_token, telegram_chat, optional
+    telegram_thread for a forum topic), on a thread of its own so the toy's request is not held up.
+    Off without a token. Errors are logged by kind only: the token is part of the URL."""
+    token, chat = cfg.get("telegram_token"), cfg.get("telegram_chat")
+    if not token or not chat:
+        return None
+    fields = {"chat_id": chat, "text": text}
+    if cfg.get("telegram_thread"):
+        fields["message_thread_id"] = cfg["telegram_thread"]
+    req = urllib.request.Request(f"https://api.telegram.org/bot{token}/sendMessage",
+                                 urllib.parse.urlencode(fields).encode(),
+                                 {"Content-Type": "application/x-www-form-urlencoded"})
+
+    def send():
+        try:
+            with urllib.request.urlopen(req, timeout=10) as r:
+                r.read()
+        except Exception as e:  # noqa: BLE001  (a missed note is not worth a crash)
+            print(f"telegram failed: {type(e).__name__} {getattr(e, 'code', '')}", file=sys.stderr, flush=True)
+
+    th = threading.Thread(target=send, daemon=True)
+    th.start()
+    return th
+
+
 # ---------------------------------------------------------------- audio
 
 def read_wav(body):
@@ -518,11 +556,16 @@ class Handler(BaseHTTPRequestHandler):
             if self.authorised() and (b := self.body(64_000)) is not None:
                 try:
                     with self.store.lock:
-                        state = parent.toy_report(self.store.load(), json.loads(b))
+                        state = self.store.load()
+                        before = state["toy"].get("love")
+                        state = parent.toy_report(state, json.loads(b))
                         self.store.save(state)
                 except (ValueError, TypeError, AttributeError) as e:  # a payload of the wrong shape: 400, not a dropped line
                     return self.send(400, {"error": str(e)})
                 self.send(200, {"ok": True})
+                n = love_news(before, state["toy"].get("love"))
+                if n:  # presses while the toy was out of reach arrive together: one message
+                    telegram(self.cfg, love_text(n, state["toy"]["love"]))
             return
         if path not in ("/v1/answer", "/v1/journal", "/v1/tv-sample"):
             return self.send(404, {"error": "not found"})
