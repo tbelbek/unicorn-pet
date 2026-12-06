@@ -167,7 +167,7 @@ static const u8 VOICE_OF[SFX_COUNT] = {
     V_NONE, V_NONE, V_HELLO, V_YUM, V_PLAY, V_BATH, V_SLEEPY, V_AWAKE, V_TIRED,   // NONE TAP HATCH .. REFUSE
     V_NONE, V_GIGGLE, V_NONE, V_YAY, V_BYE, V_NONE, V_HELLO,                      // INFO PET POP CHEER BYE KNOCK HELLO
     V_NONE, V_NONE, V_NONE, V_NONE, V_NONE, V_PRETTY, V_NONE, V_REST,              // NOTE1-3 CHOOSE LAND DRESS ECHO CHARGE
-    V_NONE, V_NONE};                                                                // the songs
+    V_NONE, V_NONE, V_NONE};                                                        // the songs, SAY
 enum { VOICE_GAP_MS = 1500, VOICE_REPEAT_MS = 8000 };   // never over each other; the same line not again soon
 
 void Game::cue(int id, int line) {
@@ -184,9 +184,9 @@ int Game::take_sfx(int* line, int* clip) {
     bool q = quiet();
     int id = q ? (int)SFX_NONE : (int)sfx;
     if (line) *line = q ? (int)V_NONE : (int)voice;
-    if (clip) *clip = q || !rclip ? -1 : rclip - 1;
+    if (clip) *clip = q ? -1 : sfx == SFX_SAY ? (lclip ? lclip - 1 : -1) : !rclip ? -1 : rclip - 1;
     sfx = voice = 0;
-    rclip = 0;
+    rclip = lclip = 0;
     return id;
 }
 
@@ -465,7 +465,7 @@ void Game::check_bedtime() {
     else if (scene == SC_LOUNGE) doze(false);                          // on the lounger: just lies back
     else if (scene == SC_TOYS || scene == SC_GAME || scene == SC_MUSIC || scene == SC_CLOUD || scene == SC_DRESS ||
              scene == SC_MARBLE || scene == SC_BALLOON || scene == SC_FEED || scene == SC_ALBUM || scene == SC_INFO ||
-             scene == SC_MATH || scene == SC_PAIRS)
+             scene == SC_MATH || scene == SC_PAIRS || scene == SC_LETTER || scene == SC_SPELL)
         doze(true);                        // still playing at sleep time: the game ends, she nods off where she stands
 }
 
@@ -1122,12 +1122,14 @@ void Game::math_answer(int i) {
         if (!m_tries) m_right++;
         m_right_at = clock_ms ? clock_ms : 1;
         burst(P_CONFETTI, 68 + i * 116, 330, 6);
-        cue(SFX_CHEER);
+        if (scene == SC_LETTER) say_clip(m_a);   // the letter and its word again, the word on show
+        else cue(SFX_CHEER);
     } else {
         m_tries++;
         m_bad = (u8)i;
         m_wrong_at = clock_ms ? clock_ms : 1;
-        cue(SFX_TAP);                      // gently: try another
+        if (scene == SC_LETTER) say_clip(m_a);   // hear it again
+        else cue(SFX_TAP);                 // gently: try another
     }
     dirty = 1;
 }
@@ -1172,8 +1174,113 @@ void Game::pairs_flip(int i) {
     want_save = 1;
 }
 
+void Game::say_clip(int i) {
+    cue(SFX_SAY, V_NONE);
+    lclip = (u16)(i + 1);
+}
+
+// The letter game: a letter to hear, three tiles. The letters come in the order Turkish first grade teaches
+// them (E L A K İ N O M U T ...): the first 10 at first, 19, then all 28; at the top level the third tile may be
+// its look-alike (S/Ş, O/Ö, B/D ...), before that never.
+static const u8 LETTER_ORDER[LETTER_COUNT] = {5, 13, 0, 12, 10, 15, 16, 14, 23, 22, 24, 26, 17, 19, 9, 4, 20, 1,
+                                              27, 3, 7, 21, 2, 18, 8, 25, 6, 11};
+static const signed char LETTER_TWIN[LETTER_COUNT] = {   // A B C Ç D E F G H I İ J K L M N O Ö P R S Ş T U Ü V Y Z
+    -1, 4, 3, 2, 1, -1, -1, -1, -1, 10, 9, -1, -1, -1, 15, 14, 17, 16, 1, -1, 21, 20, -1, 24, 23, -1, -1, -1};
+
+void Game::letter_new() {
+    int pool = l_level == 0 ? 10 : l_level == 1 ? 19 : LETTER_COUNT, t;
+    do t = LETTER_ORDER[random() % (u32)pool]; while (t == m_a);   // never the same letter twice running
+    int tiles[3] = {t, -1, -1}, n = 1;
+    if (l_level == 2 && LETTER_TWIN[t] >= 0) tiles[n++] = LETTER_TWIN[t];
+    while (n < 3) {
+        int c = LETTER_ORDER[random() % (u32)pool];
+        if (c != tiles[0] && c != tiles[1] && (l_level == 2 || c != LETTER_TWIN[t])) tiles[n++] = c;
+    }
+    m_ok = (u8)(random() % 3);
+    for (int i = 0, k = 1; i < 3; i++) m_ans[i] = (u8)(i == m_ok ? t : tiles[k++]);
+    m_a = (u8)t;
+    m_tries = 0; m_bad = 0xFF;
+    m_right_at = m_wrong_at = 0;
+    sel = 1;
+    dirty = 1;
+    say_clip(t);
+}
+
+// The spelling game: she says a word, the child puts it together letter by letter from w_k tiles under its
+// boxes. w_level picks the length: up to 5 letters, up to 6, then any (the list's own shortest words first).
+int Game::spell_len() const {
+    int n = 0;
+    while (n < SPELL_MAX && SPELL_LETTERS[w_word][n] != 0xFF) n++;
+    return n;
+}
+
+void Game::spell_new() {
+    int lo = SPELL_FROM[w_level == 0 ? 0 : w_level == 1 ? 6 : 7], hi = SPELL_FROM[w_level == 0 ? 6 : w_level == 1 ? 7 : SPELL_MAX + 1];
+    if (hi <= lo) { lo = 0; hi = SPELL_COUNT; }   // (no words that long: any)
+    u16 prev = w_word;
+    do w_word = (u16)(lo + random() % (u32)(hi - lo)); while (w_word == prev && hi - lo > 1);
+    w_got = w_miss = 0;
+    w_word_at = w_wrong_at = 0;
+    w_bad = 0xFF;
+    spell_tiles();
+    say_clip(LETTER_COUNT + w_word);
+}
+
+void Game::spell_tiles() {
+    int want = SPELL_LETTERS[w_word][w_got], ok = (int)(random() % w_k);
+    for (int i = 0; i < w_k; i++) {
+        int c = want;
+        if (i != ok)                       // another letter, not on another tile yet
+            for (bool dup = true; dup;) {
+                c = (int)(random() % ALPHA_COUNT);
+                dup = c == want;
+                for (int j = 0; j < i; j++) dup |= c == w_ch[j];
+            }
+        w_ch[i] = (u8)c;
+    }
+    sel = 0;
+    dirty = 1;
+}
+
+void Game::spell_pick(int i) {
+    if (w_word_at || w_done_at || i < 0 || i >= w_k) return;   // a finished word is on show
+    if (w_ch[i] != SPELL_LETTERS[w_word][w_got]) {   // not that one: it shakes, and she says the word again
+        w_miss++;
+        w_bad = (u8)i;
+        w_wrong_at = clock_ms ? clock_ms : 1;
+        say_clip(LETTER_COUNT + w_word);
+        dirty = 1;
+        return;
+    }
+    w_bad = 0xFF;
+    int n = spell_len();
+    burst(P_SPARKLE, spell_box_x(n, w_got), SPELL_BOX_Y, 3);
+    if (++w_got < n) { cue(SFX_POP); spell_tiles(); return; }
+    if (!w_miss) w_right++;               // the whole word: she says it again, a cheer
+    w_word_at = clock_ms ? clock_ms : 1;
+    burst(P_CONFETTI, SCREEN_W / 2, 220, 8);
+    say_clip(LETTER_COUNT + w_word);
+    dirty = 1;
+}
+
 void Game::open_toy(int toy) {             // Oyna's toy box
     switch (toy) {
+    case TOY_LETTER:
+        m_n = m_right = 0;
+        m_done_at = 0;
+        m_a = 0xFF;
+        if (l_level > 2) l_level = 0;
+        letter_new();
+        go(SC_LETTER);
+        return;                            // (no tap: the first thing heard is what she says)
+    case TOY_SPELL:
+        w_n = w_right = 0;
+        w_done_at = 0;
+        if (w_level > 2) w_level = 0;
+        w_k = w_level ? 4 : 3;
+        spell_new();
+        go(SC_SPELL);
+        return;                            // (no tap: the first thing heard is what she says)
     case TOY_MATH:
         m_n = m_right = 0;
         m_done_at = 0;
@@ -1343,10 +1450,10 @@ void Game::mode_input(int type, int x, int y) {
             for (int i = 0; i < TOY_COUNT; i++) {
                 int cx, cy;
                 toy_at(i, &cx, &cy);
-                if (toy_on(i, toy_page) && iabs(x - cx) <= 52 && iabs(y - cy) <= 52) { press(i); open_toy(i); return; }
+                if (toy_shown(i) && iabs(x - cx) <= 52 && iabs(y - cy) <= 52) { press(i); open_toy(i); return; }
             }
         } else if (type == IN_NEXT) {      // BOOT: the next tile on this page
-            do sel = (u8)((sel + 1) % TOY_COUNT); while (!toy_on(sel, toy_page));
+            do sel = (u8)((sel + 1) % TOY_COUNT); while (!toy_shown(sel));
             dirty = 1;
             cue(SFX_TAP);
         }
@@ -1357,10 +1464,21 @@ void Game::mode_input(int type, int x, int y) {
         else if (type == IN_NEXT) { sel = (u8)((sel + 1) % p_n); dirty = 1; cue(SFX_TAP); }
         else if (type == IN_SELECT) pairs_flip(sel);
         break;
-    case SC_MATH:                          // three answers along the bottom; BOOT moves, PWR picks
-        if (type == IN_TOUCH) { if (y >= MATH_Y0 && y <= MATH_Y1) math_answer(x * 3 / SCREEN_W); }
+    case SC_MATH: case SC_LETTER:          // three answers along the bottom; BOOT moves, PWR picks
+        if (type == IN_TOUCH) {
+            if (y >= MATH_Y0 && y <= MATH_Y1) math_answer(x * 3 / SCREEN_W);
+            else if (scene == SC_LETTER && y >= LETTER_EAR_Y0 && y < LETTER_EAR_Y1 && !m_right_at && !m_done_at) say_clip(m_a);
+        }
         else if (type == IN_NEXT) { sel = (u8)((sel + 1) % 3); dirty = 1; cue(SFX_TAP); }
         else if (type == IN_SELECT) math_answer(sel);
+        break;
+    case SC_SPELL:                         // the tiles along the bottom, the word's boxes above; touch above: again
+        if (type == IN_TOUCH) {
+            if (y >= MATH_Y0 && y <= MATH_Y1) spell_pick(x * w_k / SCREEN_W);
+            else if (y >= LETTER_EAR_Y0 && y < LETTER_EAR_Y1 && !w_word_at && !w_done_at) say_clip(LETTER_COUNT + w_word);
+        }
+        else if (type == IN_NEXT) { sel = (u8)((sel + 1) % w_k); dirty = 1; cue(SFX_TAP); }
+        else if (type == IN_SELECT) spell_pick(sel);
         break;
     case SC_MUSIC:
         if (type == IN_TOUCH) {
@@ -1515,7 +1633,7 @@ void Game::input(int type, int x, int y) {
         routine_input(type, x, y);
         break;
     case SC_TOYS: case SC_MUSIC: case SC_CLOUD: case SC_DRESS: case SC_MARBLE: case SC_BALLOON: case SC_MATH:
-    case SC_PAIRS:
+    case SC_PAIRS: case SC_LETTER: case SC_SPELL:
         mode_input(type, x, y);
         break;
     case SC_WASH:                          // pop the foam puffs (the bath finishes either way)
@@ -2080,7 +2198,22 @@ void Game::scene_timers() {
     case SC_PLAY:   if (scene_ms >= CELEBRATE_MS) go(SC_HOME); break;
     case SC_FEED:   if (scene_ms >= FEED_PICK_MS) eat(sel); break;
     case SC_TOYS: case SC_MUSIC: case SC_CLOUD: case SC_DRESS: case SC_MARBLE: case SC_BALLOON: case SC_MATH:
-    case SC_PAIRS:
+    case SC_PAIRS: case SC_LETTER: case SC_SPELL:
+        if (scene == SC_SPELL && w_done_at) { if (clock_ms - w_done_at >= MATH_DONE_MS) go(SC_HOME); break; }
+        if (scene == SC_SPELL && w_word_at && clock_ms - w_word_at >= SPELL_NEXT_MS) {
+            if (++w_n < SPELL_ROUND) spell_new();
+            else {                         // the round: a star for two words with no slip, longer words next time
+                w_done_at = clock_ms ? clock_ms : 1;
+                s.stat[HAPPY] = (u16)clamp(s.stat[HAPPY] + TREAT_HAPPY);
+                if (w_right >= 2) add_star();
+                if (w_right == SPELL_ROUND && w_level < 2) w_level++;
+                else if (w_right == 0 && w_level > 0) w_level--;
+                burst(P_CONFETTI, SCREEN_W / 2, 200, 10);
+                cue(SFX_CHEER);
+                want_save = 1;
+            }
+            break;
+        }
         if (scene == SC_PAIRS && p_done_at) { if (clock_ms - p_done_at >= PAIRS_DONE_MS) go(SC_HOME); break; }
         if (scene == SC_PAIRS && p_peek_at && clock_ms - p_peek_at >= PAIRS_PEEK_MS) {   // not a pair: back over
             p_up &= (u16)~(1u << p_first | 1u << p_second);
@@ -2088,15 +2221,16 @@ void Game::scene_timers() {
             p_peek_at = 0;
             dirty = 1;
         }
-        if (scene == SC_MATH && m_done_at && clock_ms - m_done_at >= MATH_DONE_MS) { go(SC_HOME); break; }
-        if (scene == SC_MATH && m_right_at && !m_done_at && clock_ms - m_right_at >= MATH_NEXT_MS) {
-            if (++m_n < MATH_ROUND) math_new();
+        if ((scene == SC_MATH || scene == SC_LETTER) && m_done_at && clock_ms - m_done_at >= MATH_DONE_MS) { go(SC_HOME); break; }
+        if ((scene == SC_MATH || scene == SC_LETTER) && m_right_at && !m_done_at && clock_ms - m_right_at >= MATH_NEXT_MS) {
+            if (++m_n < MATH_ROUND) { if (scene == SC_MATH) math_new(); else letter_new(); }
             else {                         // the round: a cheer, happier, harder next time if it went well
                 m_done_at = clock_ms ? clock_ms : 1;
                 s.stat[HAPPY] = (u16)clamp(s.stat[HAPPY] + TREAT_HAPPY);
                 if (m_right >= 3) add_star();   // a good round earns a star like a routine's yes
-                if (m_right >= 4 && m_level < 2) m_level++;
-                else if (m_right <= 2 && m_level > 0) m_level--;
+                u8& lv = scene == SC_MATH ? m_level : l_level;
+                if (m_right >= 4 && lv < 2) lv++;
+                else if (m_right <= 2 && lv > 0) lv--;
                 burst(P_CONFETTI, SCREEN_W / 2, 200, 10);
                 cue(SFX_CHEER);
                 want_save = 1;
@@ -2186,7 +2320,7 @@ u32 Game::tick(u32 dt) {
     if (wifi_req) flags |= F_WIFI;         // the platform clears wifi_req once it has taken it
     if (update_req) flags |= F_UPDATE;     // the same for update_req
     if (listen_req) flags |= F_LISTEN;     // the platform clears listen_req once it has taken it
-    if (quiet()) { sfx = voice = 0; rclip = 0; }   // muted, or her bedtime (bed time to wake-up): silent
+    if (quiet()) { sfx = voice = 0; rclip = lclip = 0; }   // muted, or her bedtime (bed time to wake-up): silent
     if (sfx || voice || rclip) flags |= F_SOUND;
     if (screen_on) {
         flags |= F_SCREEN_ON;

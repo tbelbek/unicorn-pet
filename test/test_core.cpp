@@ -1548,6 +1548,110 @@ TEST(she_watches_the_match) {
 
 // The pairs: a wrong pair turns back after a peek, a found one stays; all found earns a star, and a round with
 // few misses deals more cards next time.
+static void tap_tile(Game& g, int k, int i) { g.input(IN_TOUCH, SCREEN_W / (2 * k) + i * SCREEN_W / k, (MATH_Y0 + MATH_Y1) / 2); }
+static int said_clip(Game& g) { int line, clip; int id = g.take_sfx(&line, &clip); return id == SFX_SAY ? clip : -1; }
+
+TEST(letter_game) {
+    Game g = hatched();
+    EQ(g.s.lang, LANG_TR);
+    tap_menu(g, MENU_PLAY);
+    tap_toy(g, TOY_LETTER);
+    EQ(g.scene, SC_LETTER);
+    EQ(said_clip(g), g.m_a);               // she says it at once ("şşş... şemsiye")
+    shot(g, "57_letters");
+    static const u8 FIRST[10] = {5, 13, 0, 12, 10, 15, 16, 14, 23, 22};   // E L A K İ N O M U T: the first level's
+    u16 stars = g.s.stars;
+    for (int q = 0; q < MATH_ROUND; q++) {
+        EQ(g.m_ans[g.m_ok], g.m_a);
+        CHECK(g.m_ans[0] != g.m_ans[1] && g.m_ans[1] != g.m_ans[2] && g.m_ans[0] != g.m_ans[2]);
+        for (int i = 0; i < 3; i++) { bool in = false; for (u8 f : FIRST) in |= f == g.m_ans[i]; CHECK(in); }
+        if (q == 0) {
+            g.input(IN_TOUCH, SCREEN_W / 2, 190);   // the note: again
+            EQ(said_clip(g), g.m_a);
+            int wrong = (g.m_ok + 1) % 3;
+            tap_tile(g, 3, wrong);
+            EQ(g.m_bad, wrong); EQ(said_clip(g), g.m_a);   // not that one: she says it again
+        }
+        u8 was = g.m_a;
+        tap_tile(g, 3, g.m_ok);
+        CHECK(g.m_right_at); EQ(said_clip(g), was);   // found: the letter and its word on show, said again
+        if (q == 0) shot(g, "58_letters_found");
+        run(g, MATH_NEXT_MS + 200);
+        if (q < MATH_ROUND - 1) CHECK(g.m_a != was);   // never the same letter twice running
+    }
+    CHECK(g.m_done_at); EQ(g.m_right, MATH_ROUND - 1); EQ(g.s.stars, stars + 1); EQ(g.l_level, 1);   // 4 of 5: up
+    run(g, MATH_DONE_MS + 200);
+    EQ(g.scene, SC_HOME);
+    g.l_level = 2;                         // the top level: the look-alike may come along
+    tap_menu(g, MENU_PLAY); tap_toy(g, TOY_LETTER);
+    EQ(g.scene, SC_LETTER);
+    for (int k = 0; k < 200; k++) {
+        g.letter_new();
+        int twin = -1;
+        if (g.m_a == 20) twin = 21;        // S: Ş is among the tiles
+        if (twin >= 0) { bool has = false; for (int i = 0; i < 3; i++) has |= g.m_ans[i] == twin; CHECK(has); break; }
+    }
+}
+
+TEST(letter_games_need_turkish) {
+    Game g = hatched();
+    g.s.lang = LANG_EN;
+    tap_menu(g, MENU_PLAY);
+    tap_toy(g, TOY_LETTER);
+    EQ(g.scene, SC_TOYS);                  // no tile there: nothing opens
+    tap_toy(g, TOY_SPELL);
+    EQ(g.scene, SC_TOYS);
+    for (int k = 0; k < 2 * TOY_COUNT; k++) { g.input(IN_NEXT, 0, 0); CHECK(g.sel != TOY_LETTER && g.sel != TOY_SPELL); }
+    g.s.lang = LANG_TR;
+    CHECK(g.toy_shown(TOY_LETTER) && g.toy_shown(TOY_SPELL));
+}
+
+TEST(spell_game) {
+    Game g = hatched();
+    tap_menu(g, MENU_PLAY);
+    tap_toy(g, TOY_SPELL);
+    EQ(g.scene, SC_SPELL); EQ(g.w_k, 3);
+    EQ(said_clip(g), LETTER_COUNT + g.w_word);   // she says the word
+    CHECK(g.spell_len() <= 5);
+    shot(g, "59_spell");
+    u16 stars = g.s.stars;
+    for (int w = 0; w < SPELL_ROUND; w++) {
+        int n = g.spell_len();
+        for (int i = 0; i < n; i++) {
+            int want = SPELL_LETTERS[g.w_word][i], at = -1;
+            for (int k = 0; k < g.w_k; k++) { if (g.w_ch[k] == want) { CHECK(at < 0); at = k; } }   // there once
+            CHECK(at >= 0);
+            if (w == 0 && i == 1) {        // a slip: the tile shakes, the box stays, she says the word again
+                tap_tile(g, g.w_k, (at + 1) % g.w_k);
+                EQ(g.w_got, 1); EQ(g.w_miss, 1); EQ(said_clip(g), LETTER_COUNT + g.w_word);
+                shot(g, "60_spell_slip");
+            }
+            tap_tile(g, g.w_k, at);
+            EQ(g.w_got, i + 1);
+        }
+        CHECK(g.w_word_at); EQ(said_clip(g), LETTER_COUNT + g.w_word);   // the whole word: said again
+        if (w == 0) shot(g, "61_spell_word");
+        tap_tile(g, g.w_k, 0); EQ(g.w_got, n);   // tiles do nothing on a finished word
+        run(g, SPELL_NEXT_MS + 200);
+    }
+    CHECK(g.w_done_at); EQ(g.w_right, SPELL_ROUND - 1); EQ(g.s.stars, stars + 1); EQ(g.w_level, 0);
+    run(g, MATH_DONE_MS + 200);
+    EQ(g.scene, SC_HOME);
+    g.w_level = 1;
+    tap_menu(g, MENU_PLAY); tap_toy(g, TOY_SPELL);
+    EQ(g.w_k, 4);                          // four tiles from the second level
+    shot(g, "62_spell_four");
+}
+
+TEST(letter_sound_survives_routines_off) {   // routine_check() drops a routine clip; a letter is not one
+    Game g = hatched();
+    g.s.opts |= OPT_NO_ROUTINES;
+    tap_menu(g, MENU_PLAY);
+    tap_toy(g, TOY_LETTER);
+    run(g, 100);
+    EQ(said_clip(g), g.m_a);
+}
+
 TEST(find_the_pairs) {
     Game g = hatched();
     tap_menu(g, MENU_PLAY);
@@ -4274,7 +4378,7 @@ int main() {
         T(minigame_joy_does_not_depend_on_the_score), T(minigame_stars_keep_coming),
         T(event_play_refused_when_tired), T(event_sleep_until_rested), T(event_sleep_woken_early),
         T(event_wash_dissolves_messes), T(messes_follow_cleanliness),
-        T(event_pet_hearts_and_rationed_happiness), T(event_info_from_the_header), T(render_band_matches_render), T(bedtime_reaches_the_toys_and_the_egg), T(mirror_colours_keep_her_name), T(night_light_after_bedtime), T(find_the_pairs), T(holiday_songs_once_on_the_day), T(she_watches_the_match), T(save_v10_loads_into_v11), T(sums_for_a_child_who_knows_her_numbers), T(stars_unlock_accessories), T(the_mornings_weather_card), T(the_calendar_days),
+        T(event_pet_hearts_and_rationed_happiness), T(event_info_from_the_header), T(render_band_matches_render), T(bedtime_reaches_the_toys_and_the_egg), T(mirror_colours_keep_her_name), T(night_light_after_bedtime), T(find_the_pairs), T(letter_game), T(letter_games_need_turkish), T(spell_game), T(letter_sound_survives_routines_off), T(holiday_songs_once_on_the_day), T(she_watches_the_match), T(save_v10_loads_into_v11), T(sums_for_a_child_who_knows_her_numbers), T(stars_unlock_accessories), T(the_mornings_weather_card), T(the_calendar_days),
         T(idle_life_blinks_walks_and_hit_box_follows), T(needy_unicorn_stays_put),
         T(cosmetics_pause_while_the_screen_is_dark),
         T(screen_turns_off_and_first_touch_only_wakes), T(menu_strip_takes_the_nearest_button),

@@ -34,6 +34,7 @@ enum Sfx { SFX_NONE, SFX_TAP, SFX_HATCH, SFX_EAT, SFX_PLAY, SFX_WASH, SFX_SLEEP,
            SFX_NOTE1, SFX_NOTE2, SFX_NOTE3, SFX_CHOOSE, SFX_LAND, SFX_DRESS, SFX_ECHO, SFX_CHARGE,
            SFX_SONG_MIDSUMMER,   // Små grodorna (a square-wave tune; songs.bin clip 1 wins on the board)
            SFX_SONG_BAYRAM,      // songs.bin clip 0 only: a private file, nothing without it
+           SFX_SAY,              // fw/data/letters.bin clip (take_sfx's clip): a letter's sound or a spelling word
            SFX_COUNT };
 struct Note { u16 hz, ms; };             // hz = 0 is a rest
 const Note* melody(int sfx, int* count);
@@ -62,7 +63,8 @@ enum Scene { SC_EGG, SC_HATCH, SC_HOME, SC_EAT, SC_PLAY, SC_WASH, SC_SLEEP, SC_I
              SC_ASK,                                                 // a routine question: a picture, then listening
              SC_MARBLE, SC_BALLOON,                                  // two more tilt games in the toy box
              SC_MATH,                                                // adding and taking away
-             SC_PAIRS };                                             // find the pairs (memory cards)
+             SC_PAIRS,                                               // find the pairs (memory cards)
+             SC_LETTER, SC_SPELL };                                  // Turkish only: hear a letter / build a word
 // The mirror's colour tiles: one per egg's unicorn, two either side of her (left column first, top to bottom).
 enum { LOOK_TILE = 60, LOOK_Y0 = 130, LOOK_DY = 100, LOOK_XL = 4, LOOK_XR = SCREEN_W - 4 - LOOK_TILE };
 inline int look_at(int x, int y) {         // the tile under a touch, or -1
@@ -72,9 +74,10 @@ inline int look_at(int x, int y) {         // the tile under a touch, or -1
 }
 inline bool tilt_game(int sc) { return sc == SC_CLOUD || sc == SC_MARBLE || sc == SC_BALLOON; }   // fed by set_tilt()
 // The toy box has two pages of six tiles (the tilt games, played less, on the second), then the page arrow and
-// the house on both. TOY_LOVE is no game: "I love mum and dad", counted for the parents (Save.love).
+// the house on both. TOY_LOVE is no game: "I love mum and dad", counted for the parents (Save.love). The letter
+// games speak Turkish: their tiles show only with Turkish as the language (Game::toy_shown).
 enum Toy { TOY_STARS, TOY_MUSIC, TOY_DRESS, TOY_MATH, TOY_PAIRS, TOY_LOVE,   // page one
-           TOY_CLOUD, TOY_MARBLE, TOY_BALLOON,                              // page two
+           TOY_CLOUD, TOY_MARBLE, TOY_BALLOON, TOY_LETTER, TOY_SPELL,       // page two
            TOY_PAGE, TOY_HOME, TOY_COUNT, TOY_PER_PAGE = 6 };
 inline bool toy_on(int i, int page) { return i >= TOY_PAGE || (i < TOY_PER_PAGE) == (page == 0); }
 inline void toy_at(int i, int* cx, int* cy) {   // a tile's centre: two rows of three, then the arrow and the house
@@ -386,6 +389,12 @@ struct Game {
     u8 m_a, m_b, m_op, m_ans[3], m_ok, m_n, m_right, m_tries, m_level, m_bad;
     // the pairs (SC_PAIRS): p_n cards, p_face a picture each (pairs), p_up bit = face up, p_got bit = found
     u8 p_n, p_face[PAIRS_MAX], p_first, p_second, p_miss, p_level;
+    // the letter game (SC_LETTER) runs on the sums' round: m_a the letter said, m_ans its three tiles, l_level
+    // how wide the letters it picks from; the spelling game (SC_SPELL): w_word (SPELL_LETTERS row), w_got letters
+    // in, w_ch the w_k tiles to pick from, w_n the word of the round, w_right words with no slip, w_miss slips
+    u8 l_level, w_k, w_ch[4], w_got, w_n, w_right, w_miss, w_bad, w_level;
+    u16 w_word;
+    u32 w_wrong_at, w_word_at, w_done_at;
     u16 p_up, p_got;
     u32 p_peek_at, p_done_at;
     u8 toy_page;                           // the toy box's page (runtime only)
@@ -439,6 +448,7 @@ struct Game {
     u8 r_q, r_stage, r_back, r_was_dark;  // the question on screen, its stage, where she came from
     u8 listen_req, listen_kind, listen_q, r_sel;   // F_LISTEN: what the platform should do; button cursor
     u16 rclip;                            // a routine clip to say (index + 1), 0 = none
+    u16 lclip;                            // a letters.bin clip to say with SFX_SAY (index + 1), 0 = none
     u32 r_said;                           // when the last routine clip was handed out (it may still play)
     u32 r_at;                             // when the stage started (stamp)
     u32 r_first[Q_COUNT];                 // minute (day * 1440 + minute) of the first ask, for the re-ask
@@ -660,6 +670,13 @@ public:
     void math_answer(int i);
     void pairs_new();                      // a fresh deal: 6, 8 or 12 cards by p_level
     void pairs_flip(int i);                // a card touched
+    void letter_new();                     // the next letter to hear (l_level: 10, 19 or all 28 letters)
+    void spell_new();                      // the next word to build (w_level: up to 5, 6 or 8 letters)
+    void spell_tiles();                    // the tiles for the next letter: the right one and two or three others
+    void spell_pick(int i);                // a tile touched
+    void say_clip(int i);                  // a letters.bin clip (SFX_SAY)
+    int spell_len() const;                 // letters in w_word
+    bool toy_shown(int i) const { return toy_on(i, toy_page) && ((i != TOY_LETTER && i != TOY_SPELL) || s.lang == LANG_TR); }
     void home_result(bool at_home) { home_req = 0; if (at_home) home_at = clock_ms ? clock_ms : 1; }   // platform
 private:
     void routine_input(int type, int x, int y);
@@ -687,7 +704,11 @@ int qr_encode(const char* text, u8* modules, int max_side);
 // Hit boxes shared by input handling and rendering.
 // menu: buttons centred at MENU_STEP / 2 + i * MENU_STEP; a touch anywhere from MENU_Y0 down takes the nearest
 enum { MENU_Y0 = 358, MENU_Y1 = 444, MENU_STEP = 92 };   // 84 x 86 buttons: small fingers
-enum { MATH_Y0 = 300, MATH_Y1 = 400 };   // the sums' three answer tiles (a third of the width each)
+enum { MATH_Y0 = 300, MATH_Y1 = 400 };   // (the letter game's and the spelling game's tiles too)
+enum { SPELL_ROUND = 3, SPELL_NEXT_MS = 2200, LETTER_EAR_Y0 = 104, LETTER_EAR_Y1 = 290 };   // a round: three words
+enum { SPELL_BOX_Y = 236, SPELL_GAP = 6 };          // the word's boxes: one per letter, centred on SPELL_BOX_Y
+inline int spell_box_w(int n) { int w = (SCREEN_W - 24) / n - SPELL_GAP; return w > 64 ? 64 : w; }
+inline int spell_box_x(int n, int i) { return SCREEN_W / 2 + (2 * i - n + 1) * (spell_box_w(n) + SPELL_GAP) / 2; }   // the sums' three answer tiles (a third of the width each)
 enum { PET_X0 = 64, PET_Y0 = 100, PET_X1 = 304, PET_Y1 = 350 };   // shifted by Game::pet_x
 enum { HEADER_Y1 = 92 };                          // status bar + name: opens the info screen
 // Settings rows (all list pages): 48 px = 3.75 mm, at most SET_SLOTS on screen. A longer list shows in two

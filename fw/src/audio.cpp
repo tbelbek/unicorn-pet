@@ -32,6 +32,8 @@ static const int REC_SAMPLES = RATE * REC_MAX_MS / 1000 + PREROLL;
 // fw/data/voice.bin (tools/voice.py), linked in by board_build.embed_files
 extern const uint8_t voice_bin[] asm("_binary_data_voice_bin_start");
 extern const uint8_t voice_bin_end[] asm("_binary_data_voice_bin_end");
+extern const uint8_t letters_bin[] asm("_binary_data_letters_bin_start");   // fw/data/letters.bin, the same way
+extern const uint8_t letters_bin_end[] asm("_binary_data_letters_bin_end");
 
 struct Cue { int16_t sfx, line, clip; uint8_t lang; uint32_t hush; };
 // audio_routine_stop() counts up: a routine clip queued (or playing) under an older count is not said (any more)
@@ -235,6 +237,10 @@ static void audio_task(void*) {
                         say(pk.data, pk.len, 0, idx);
             if (!clip && c.sfx == up::SFX_SONG_BAYRAM) Serial.println("song: no songs.bin clip 0, nothing to play");
             if (clip || c.sfx == up::SFX_SONG_BAYRAM) { song_on = false; continue; }   // Midsommar: the tune below
+        }
+        if (c.sfx == up::SFX_SAY) {        // a letter's sound or a spelling word: that clip or nothing
+            if (c.clip >= 0) say(letters_bin, (uint32_t)(letters_bin_end - letters_bin), 0, c.clip);
+            continue;
         }
         if (speak(c)) continue;
         int count = 0;

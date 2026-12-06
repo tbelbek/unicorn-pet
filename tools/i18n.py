@@ -104,6 +104,8 @@ S = {
     "MATH": {"tr": "TOPLAMA · ÇIKARMA", "en": "PLUS AND MINUS", "es": "SUMAS Y RESTAS", "fr": "PLUS ET MOINS", "de": "PLUS UND MINUS", "pt": "SOMAR E SUBTRAIR", "it": "PIÙ E MENO", "ru": "ПЛЮС И МИНУС", "sv": "PLUS OCH MINUS", "id": "TAMBAH KURANG"},
     "SUPER": {"tr": "SÜPER!", "en": "SUPER!", "es": "¡GENIAL!", "fr": "SUPER !", "de": "SUPER!", "pt": "MUITO BEM!", "it": "BRAVA!", "ru": "СУПЕР!", "sv": "SUPERBRA!", "id": "HEBAT!"},
     "PAIRS": {"tr": "EŞİNİ BUL", "en": "FIND THE PAIRS", "es": "BUSCA PAREJAS", "fr": "TROUVE LES PAIRES", "de": "FINDE PAARE", "pt": "ACHE OS PARES", "it": "TROVA LE COPPIE", "ru": "НАЙДИ ПАРУ", "sv": "HITTA PAREN", "id": "CARI PASANGAN"},
+    "LETTERS": {"tr": "HARFLER", "en": "LETTERS", "es": "LETRAS", "fr": "LETTRES", "de": "BUCHSTABEN", "pt": "LETRAS", "it": "LETTERE", "ru": "БУКВЫ", "sv": "BOKSTÄVER", "id": "HURUF"},
+    "SPELL": {"tr": "KELİME YAZ", "en": "SPELL IT", "es": "ESCRIBE", "fr": "ÉCRIS LE MOT", "de": "SCHREIB ES", "pt": "ESCREVA", "it": "SCRIVI", "ru": "НАПИШИ", "sv": "STAVA", "id": "EJA KATA"},
     "LOVE_BTN": {"tr": "ANNE BABA", "en": "MUM AND DAD", "es": "MAMÁ Y PAPÁ", "fr": "MAMAN PAPA", "de": "MAMA PAPA", "pt": "MAMÃE PAPAI", "it": "MAMMA PAPÀ", "ru": "МАМА ПАПА", "sv": "MAMMA PAPPA", "id": "AYAH IBU"},
     "LOVE_ROW": {"tr": "SEVİYORUM", "en": "I LOVE YOU", "es": "OS QUIERO", "fr": "JE VOUS AIME", "de": "HAB EUCH LIEB", "pt": "AMO VOCÊS", "it": "VI VOGLIO BENE", "ru": "ЛЮБЛЮ ВАС", "sv": "JAG ÄLSKAR ER", "id": "SAYANG KALIAN"},
     "READING": {"tr": "KİTAP OKUYOR", "en": "READING A BOOK", "es": "LEE UN LIBRO", "fr": "LIT UN LIVRE", "de": "LIEST EIN BUCH", "pt": "LENDO UM LIVRO", "it": "LEGGE UN LIBRO", "ru": "ЧИТАЕТ КНИГУ", "sv": "LÄSER EN BOK", "id": "MEMBACA BUKU"},

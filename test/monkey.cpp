@@ -17,13 +17,14 @@ enum { SEEDS = 300, DAYS = 3, SLACK = 400 };
 
 static const char* SCENES[] = {"EGG", "HATCH", "HOME", "EAT", "PLAY", "WASH", "SLEEP", "INFO", "REFUSE", "GAME",
                                "LEAVE", "AWAY", "RETURN", "FEED", "SETTINGS", "EGG_PICK", "TOYS", "MUSIC", "CLOUD",
-                               "DRESS", "ALBUM", "LOUNGE", "ASK", "MARBLE", "BALLOON", "MATH", "PAIRS"};
-static_assert(sizeof SCENES / sizeof *SCENES == SC_PAIRS + 1, "a scene name for every scene");
+                               "DRESS", "ALBUM", "LOUNGE", "ASK", "MARBLE", "BALLOON", "MATH", "PAIRS",
+                               "LETTER", "SPELL"};
+static_assert(sizeof SCENES / sizeof *SCENES == SC_SPELL + 1, "a scene name for every scene");
 
 static u16* fb;                            // exactly one frame on the heap: ASan sees any write past it
 static Game G, FRESH;
 static bool trace;
-static u64 visits[SC_PAIRS + 1];       // every scene must be reached, or the monkey has gone blind
+static u64 visits[SC_SPELL + 1];       // every scene must be reached, or the monkey has gone blind
 
 struct Rng {
     u32 x;
@@ -76,7 +77,7 @@ static void fail(const char* what) {
     if (k == nkinds && nkinds < 32) kinds[nkinds++] = what;
     if (k < 32 && kind_n[k]++ >= 3) return;   // the first three of each kind are enough to read
     std::printf("FAIL seed %u loop %llu (%s, t=%llus, scene %s, page %d, screen %d): %s\n", S.seed, S.loops,
-                S.action, S.now / 1000, G.scene <= SC_PAIRS ? SCENES[G.scene] : "?", G.set_page, G.screen_on, what);
+                S.action, S.now / 1000, G.scene <= SC_SPELL ? SCENES[G.scene] : "?", G.set_page, G.screen_on, what);
 }
 #define RULE(cond, what) do { if (!(cond)) fail(what); } while (0)
 
@@ -98,7 +99,7 @@ static bool bedtime_now(const Game& g) {   // the bedtime window, worked out aga
 
 static void check(u32 dt) {
     const Game& g = G;
-    RULE(g.scene <= SC_PAIRS, "scene out of range");
+    RULE(g.scene <= SC_SPELL, "scene out of range");
     for (int i = 0; i < NSTATS; i++) RULE(g.s.stat[i] <= MAX_STAT, "stat above MAX_STAT");
     RULE(g.scene != SC_ASK || g.r_q < Q_COUNT, "a question that does not exist");
     RULE(g.menu < MENU_COUNT && g.s.character < 4 && g.s.accessory < ACC_COUNT && g.s.lang < LANG_COUNT &&
@@ -123,7 +124,7 @@ static void check(u32 dt) {
         if (g.scene == SC_LEAVE || (g.scene == SC_AWAY && S.scene != SC_LEAVE && S.scene != SC_ASK)) {   // (back out after
             S.leave_at = S.now; S.rewound = 0; S.break_max = g.break_ms();                             //  a question: the same break)
         }
-        if (g.scene <= SC_PAIRS) visits[g.scene]++;
+        if (g.scene <= SC_SPELL) visits[g.scene]++;
         // per routine day as the toy sees it: a clock set days back and then forward again starts that day afresh
         if (g.s.r_day != S.q_day) { S.q_day = g.s.r_day; std::memset(S.q_count, 0, sizeof S.q_count); S.q_last_min = 0; }
         if (g.scene == SC_ASK) {               // her question: only when she may ask, never too often
@@ -171,7 +172,7 @@ static void check(u32 dt) {
     case SC_FEED: lim = FEED_PICK_MS; break;
     case SC_MUSIC: lim = MUSIC_MS; lim_quiet = MODE_IDLE_MS; break;
     case SC_CLOUD: case SC_MARBLE: case SC_BALLOON: lim = CLOUD_MS; break;
-    case SC_TOYS: case SC_DRESS: case SC_MATH: case SC_PAIRS: lim_quiet = MODE_IDLE_MS; break;
+    case SC_TOYS: case SC_DRESS: case SC_MATH: case SC_PAIRS: case SC_LETTER: case SC_SPELL: lim_quiet = MODE_IDLE_MS; break;
     case SC_ALBUM: lim_quiet = ALBUM_IDLE_MS; break;
     case SC_ASK: lim = R_LISTEN_MS + R_BUTTONS_MS + R_REPLY_MS; break;   // never wedged waiting for an answer
     case SC_SETTINGS:                      // a grown-up who walked away: gone once the screen is dark
@@ -209,6 +210,12 @@ static void store(u32 n) {
 static void sound(bool dark, bool asleep, u32 dt) {
     int line, clip, sfx = G.take_sfx(&line, &clip);
     if (sfx == SFX_NONE && line == V_NONE && clip < 0) return;
+    if (sfx == SFX_SAY) {                  // a letters.bin clip: in the pack, from one of the two games, never dark
+        RULE(clip >= 0 && clip < LETTER_COUNT + SPELL_COUNT, "a letters.bin clip that is not there");
+        RULE(G.scene == SC_LETTER || G.scene == SC_SPELL, "a letter said outside the letter games");
+        RULE(!dark, "a letter said in the dark");
+        clip = -1;                         // (the routine rules below are about routine clips)
+    }
     RULE(clip < R_CLIPS && (clip < 0 || G.has_routines), "a routine clip that is not there");
     if (trace) std::printf("  %llu sfx %d line %d (clock %u voice_at %u)\n", S.real, sfx, line, G.clock_ms, G.voice_at);
     RULE(!bedtime_now(G), "sound at bedtime");
@@ -609,10 +616,10 @@ int main(int argc, char** argv) {
         days += S.now / 86400000;
     }
     if (first != last)
-        for (int sc = 0; sc <= SC_PAIRS; sc++)
+        for (int sc = 0; sc <= SC_SPELL; sc++)
             if (!visits[sc]) { std::printf("  never reached scene %s\n", SCENES[sc]); bad++; }
     std::printf("  scenes entered:");
-    for (int sc = 0; sc <= SC_PAIRS; sc++) std::printf(" %s %llu", SCENES[sc], visits[sc]);
+    for (int sc = 0; sc <= SC_SPELL; sc++) std::printf(" %s %llu", SCENES[sc], visits[sc]);
     std::printf("\n");
     for (int k = 0; k < nkinds; k++) std::printf("  %4d x %s\n", kind_n[k], kinds[k]);
     std::printf("  routine: %u questions, %u answers, %u level checks, %u TV samples\n", T.questions, T.answers, T.levels, T.samples);

@@ -59,7 +59,8 @@ API(up_max_stat) int up_max_stat() { return MAX_STAT; }
 static int taken_line, taken_clip;
 API(up_take_sfx) int up_take_sfx() { return G.take_sfx(&taken_line, &taken_clip); }
 API(up_taken_line) int up_taken_line() { return taken_line; }   // what she says with that cue (V_NONE: nothing)
-API(up_taken_clip) int up_taken_clip() { return taken_clip; }   // a routines_tr.bin clip instead (-1: none)
+API(up_taken_clip) int up_taken_clip() { return taken_clip; }   // a routines_tr.bin clip instead (-1: none),
+API(up_sfx_say) int up_sfx_say() { return SFX_SAY; }              // or with this cue a letters.bin clip
 API(up_name_line) int up_name_line(int sfx, int line) { return name_line(sfx, line); }
 API(up_lang) int up_lang() { return G.s.lang; }
 API(up_melody) const Note* up_melody(int sfx) { int n; return melody(sfx, &n); }

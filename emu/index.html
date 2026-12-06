@@ -175,7 +175,8 @@ const W = 368, H = 448, KEY = "unicorn-pet-save", WALL_KEY = "unicorn-pet-wall-o
 const SCENES = ["Yumurta", "Çıkıyor", "Ev", "Yemek", "Kutlama", "Banyo", "Uyku", "Bilgi (yüz)", "Çok yorgun",
                 "Yıldız yakala", "Dışarı çıkıyor", "Dışarıda (kapı)", "Eve dönüyor", "Yiyecek seçiyor",
                 "Ebeveyn ayarları", "Yumurta seçiyor", "Oyuncak kutusu", "Müzik bahçesi", "Tüy yakala (bulut)",
-                "Ayna", "Anı defteri", "Şezlong (şarjda)", "Rutin sorusu"];
+                "Ayna", "Anı defteri", "Şezlong (şarjda)", "Rutin sorusu", "Bilye", "Balon", "Toplama", "Eşini bul",
+                "Harfler", "Kelime yaz"];
 const MOODS = ["Normal", "Mutlu", "Aç", "Uykulu", "Üzgün"];
 const CHARS = ["Pamuk", "Gece Yıldızı", "Şeker", "Deniz"];
 const STATS = ["Tokluk", "Mutluluk", "Enerji", "Temizlik"];
@@ -459,7 +460,7 @@ function parsePack(buf) {                                 // null for anything t
   return { buf, clips, per, cache: new Map() };
 }
 for (const [name, url] of [["voice", "../fw/data/voice.bin"], ["names", "../fw/personal/voice_name.bin"],
-                           ["routines", "../fw/personal/routines_tr.bin"]])
+                           ["routines", "../fw/personal/routines_tr.bin"], ["letters", "../fw/data/letters.bin"]])
   fetch(url).then((r) => r.ok ? r.arrayBuffer() : null).then((b) => { if (b) packs[name] = parsePack(b); setPacks(); }).catch(() => {});
 function setPacks() { w.up_set_packs(packs.routines || $("rtest").checked ? 1 : 0, packs.names ? 1 : 0); }
 $("rtest").onchange = setPacks;
@@ -490,6 +491,7 @@ let sayGen = 0;
 function say(sfx, line, clip) {                           // true when she spoke (then no tune)
   const vol = [0.9, 0.45, 0][w.up_volume()];
   if (!vol) return false;
+  if (sfx === w.up_sfx_say()) return clip >= 0 && playClip("letters", 0, clip, vol);   // a letter, a spelling word
   if (clip >= 0) return playClip("routines", 0, clip, vol) || $("rtest").checked;   // (no pack: a silent test)
   if (!line) return false;
   const lang = w.up_lang(), named = lang === 0 ? w.up_name_line(sfx, line) : -1;   // her name: Turkish only

@@ -6,6 +6,7 @@ Run:  uv run --with numpy python tools/voice.py               public lines (need
                                                               lines not in the cache; source ~/.gizli-env)
       uv run --with numpy python tools/voice.py --personal    fw/personal/voice_name.bin + config.json
       uv run --with numpy python tools/voice.py --routines    fw/personal/routines_tr.bin (both private)
+      uv run --with numpy python tools/voice.py --letters     fw/data/letters.bin (the letter and spelling games, public)
       python3 tools/voice.py --check     no network, no numpy: the generated headers match, every clip of
                                          every pack present parses and decodes (make -C test voice)
       ... --wav DIR                      also writes each clip, decoded again, as a .wav to listen to
@@ -108,6 +109,35 @@ PERSONAL = {
 }
 PKEYS = list(PERSONAL)
 assert all(len(v) == len(LANGS) for v in PERSONAL.values())
+
+# ---- the letter game (SC_LETTER): Turkish only, public -> fw/data/letters.bin + the table in voice.gen.h
+# Each clip is the letter's sound, then a word that starts with it ("şşş... şemsiye"): an isolated sound alone
+# comes out unreliably from the voice, the word makes it clear. Ğ has no sound of its own and is left out.
+# Every text below was picked (2026-12-06) by generating takes until ElevenLabs Scribe heard both the letter
+# first and the word: "Aaa... arı" was heard as "eee", "Uuu" as "ooo", "Vvv... vapur" as "vapuş". Changing a
+# text means a new take: check it the same way (or by ear) before it goes in.
+# (letter, what she says, the word shown under the letter once it is found)
+LETTERS = [("A", "A, a, aslan.", "ASLAN"), ("B", "Bı... balık.", "BALIK"), ("C", "Cı, ceket.", "CEKET"),
+           ("Ç", "Çı... çilek.", "ÇİLEK"), ("D", "Dı, deniz!", "DENİZ"), ("E", "Eee... elma.", "ELMA"),
+           ("F", "Fı, fil.", "FİL"), ("G", "Gı... gemi!", "GEMİ"), ("H", "Hhh... havuç.", "HAVUÇ"),
+           ("I", "Iıı... ıspanak.", "ISPANAK"), ("İ", "İii... inek.", "İNEK"), ("J", "Jı, jöle.", "JÖLE"),
+           ("K", "Kı... kedi.", "KEDİ"), ("L", "Lll... limon.", "LİMON"), ("M", "Mı, maymun.", "MAYMUN"),
+           ("N", "Nı, nı... nar!", "NAR"), ("O", "Ooo... oyuncak.", "OYUNCAK"), ("Ö", "Ööö... ördek!", "ÖRDEK"),
+           ("P", "Pı... pasta.", "PASTA"), ("R", "Rrr, robot!", "ROBOT"), ("S", "Sss... sincap.", "SİNCAP"),
+           ("Ş", "Şşş... şemsiye.", "ŞEMSİYE"), ("T", "Tı... top.", "TOP"), ("U", "Uuu... uçak!", "UÇAK"),
+           ("Ü", "Ü, ü, üzüm.", "ÜZÜM"), ("V", "Vı... vagon.", "VAGON"), ("Y", "Yı, yıldız.", "YILDIZ"),
+           ("Z", "Zzz... zürafa.", "ZÜRAFA")]
+assert len(LETTERS) == 28 and all(w.startswith(l) for l, _, w in LETTERS)
+
+# the spelling game (SC_SPELL): she says a word, the child builds it letter by letter. Clips follow the letters'
+# in letters.bin (sorted by length there). Picked like the letters: "Nar" never came out clear and is not here.
+SPELL = [("Top.", "TOP"), ("Fil...", "FİL"), ("Arı...", "ARI"), ("Bal.", "BAL"), ("Kuş.", "KUŞ"),
+         ("Muz!", "MUZ"), ("Ayı!", "AYI"), ("Göz.", "GÖZ"), ("Süt.", "SÜT"), ("Kedi...", "KEDİ"),
+         ("Elma...", "ELMA"), ("Üzüm!", "ÜZÜM"), ("Okul...", "OKUL"), ("Lale.", "LALE"), ("Deve...", "DEVE"),
+         ("Kuzu.", "KUZU"), ("Masa.", "MASA")]
+SPELL_MAX = 8                              # letters in the longest word: the boxes must fit across the screen
+assert all(2 <= len(x) <= SPELL_MAX and all(c in "ABCÇDEFGĞHIİJKLMNOÖPRSŞTUÜVYZ" for c in x) for _, x in SPELL)
+assert len({x for _, x in SPELL}) == len(SPELL)
 
 # ---- Opus: one self-contained Ogg Opus stream per clip ------------------------------------------
 OPUS = ["-c:a", "libopus", "-b:a", "16k", "-vbr", "on", "-application", "voip", "-frame_duration", "20",
@@ -229,7 +259,26 @@ def header_text():
             f"// her spoken lines; V_NONE = say nothing. fw/data/voice.bin holds them for {len(LANGS)} languages\n"
             f"enum Voice {{ V_NONE, {keys}, V_COUNT }};\n"
             "// the private name pack (fw/personal/voice_name.bin, Turkish only), in its order\n"
-            f"enum NameLine {{ {names}, NL_COUNT }};\n")
+            f"enum NameLine {{ {names}, NL_COUNT }};\n"
+            "// the letter game: fw/data/letters.bin clip i says LETTER_GLYPH[i] (UTF-8), LETTER_WORD[i] is shown\n"
+            f"enum {{ LETTER_COUNT = {len(LETTERS)} }};\n"
+            "static const char* const LETTER_GLYPH[LETTER_COUNT] = {" + ", ".join(f'"{l}"' for l, _, _ in LETTERS) + "};\n"
+            "static const char* const LETTER_WORD[LETTER_COUNT] = {" + ", ".join(f'"{w}"' for _, _, w in LETTERS) + "};\n"
+            + spell_header())
+
+
+def spell_header():
+    """The spelling game's words as letter numbers in ALPHA (the letters, then Ğ: written, never said), shortest
+    first, each row ended by 0xFF; SPELL_FROM[n] is the first word with n letters (SPELL_COUNT when none)."""
+    alpha = [l for l, _, _ in LETTERS] + ["Ğ"]
+    words = sorted(SPELL, key=lambda s: len(s[1]))   # stable: the list's own order within a length
+    rows = ["{" + ",".join(str(alpha.index(c)) for c in x) + ",255}" for _, x in words]
+    start = [next((i for i, (_, x) in enumerate(words) if len(x) >= n), len(words)) for n in range(SPELL_MAX + 2)]
+    return ("// the spelling game: letters.bin clip LETTER_COUNT + i says word i (see SPELL_LETTERS), shortest first\n"
+            f"enum {{ ALPHA_COUNT = {len(alpha)}, SPELL_COUNT = {len(words)}, SPELL_MAX = {SPELL_MAX} }};\n"
+            "static const char* const ALPHA[ALPHA_COUNT] = {" + ", ".join(f'"{c}"' for c in alpha) + "};\n"
+            "static const unsigned char SPELL_LETTERS[SPELL_COUNT][SPELL_MAX + 1] = {" + ", ".join(rows) + "};\n"
+            "static const unsigned short SPELL_FROM[SPELL_MAX + 2] = {" + ", ".join(map(str, start)) + "};\n")
 
 
 def routines():
@@ -375,6 +424,7 @@ def main():
         for f, t in ((gen, header_text()), (rgen, routine_header())):
             if not f.exists() or f.read_text() != t: raise SystemExit(f"{f} is stale: run tools/voice.py")
         check_pack(ROOT / "fw/data/voice.bin", len(KEYS), len(LANGS))
+        check_pack(ROOT / "fw/data/letters.bin", len(LETTERS) + len(SPELL))
         for f, n in (("voice_name.bin", len(PKEYS)), ("routines_tr.bin", len(routine_lines()))):
             if (ROOT / "fw/personal" / f).exists(): check_pack(ROOT / "fw/personal" / f, n)
         print("ok voice.gen.h, routine.gen.h"); return
@@ -384,6 +434,12 @@ def main():
         personal(wav_dir); return
     if "--routines" in sys.argv:
         build_routines(wav_dir); return
+    if "--letters" in sys.argv:
+        clips = [clip(said, "tr", wav_dir and wav_dir / f"l_{i:02}.wav") for i, (_, said, _) in enumerate(LETTERS)]
+        clips += [clip(said, "tr", wav_dir and wav_dir / f"w_{i:03}.wav") for i, (said, _) in
+                  enumerate(sorted(SPELL, key=lambda s: len(s[1])))]   # the header's order
+        write(ROOT / "fw/data/letters.bin", pack(clips, len(clips)), f"{len(LETTERS)} letters, {len(SPELL)} words")
+        gen.write_text(header_text()); return
     clips = [clip(LINES[key][li], lang, wav_dir and wav_dir / f"{lang}_{key}.wav")
              for li, lang in enumerate(LANGS) for key in KEYS]
     secs = sum(ogg_samples(c) for c in clips) / RATE

@@ -4,3 +4,12 @@
 enum Voice { V_NONE, V_HELLO, V_MISSED, V_BIRTHDAY, V_GREW, V_YAY, V_BYE, V_MORNING, V_AWAKE, V_SLEEPY, V_GIGGLE, V_YUM, V_TIRED, V_PLAY, V_BATH, V_REST, V_PRETTY, V_COUNT };
 // the private name pack (fw/personal/voice_name.bin, Turkish only), in its order
 enum NameLine { NL_AWAKE, NL_BACK, NL_CALL, NL_HELLO, NL_MORNING, NL_MISSED, NL_COUNT };
+// the letter game: fw/data/letters.bin clip i says LETTER_GLYPH[i] (UTF-8), LETTER_WORD[i] is shown
+enum { LETTER_COUNT = 28 };
+static const char* const LETTER_GLYPH[LETTER_COUNT] = {"A", "B", "C", "Ç", "D", "E", "F", "G", "H", "I", "İ", "J", "K", "L", "M", "N", "O", "Ö", "P", "R", "S", "Ş", "T", "U", "Ü", "V", "Y", "Z"};
+static const char* const LETTER_WORD[LETTER_COUNT] = {"ASLAN", "BALIK", "CEKET", "ÇİLEK", "DENİZ", "ELMA", "FİL", "GEMİ", "HAVUÇ", "ISPANAK", "İNEK", "JÖLE", "KEDİ", "LİMON", "MAYMUN", "NAR", "OYUNCAK", "ÖRDEK", "PASTA", "ROBOT", "SİNCAP", "ŞEMSİYE", "TOP", "UÇAK", "ÜZÜM", "VAGON", "YILDIZ", "ZÜRAFA"};
+// the spelling game: letters.bin clip LETTER_COUNT + i says word i (see SPELL_LETTERS), shortest first
+enum { ALPHA_COUNT = 29, SPELL_COUNT = 17, SPELL_MAX = 8 };
+static const char* const ALPHA[ALPHA_COUNT] = {"A", "B", "C", "Ç", "D", "E", "F", "G", "H", "I", "İ", "J", "K", "L", "M", "N", "O", "Ö", "P", "R", "S", "Ş", "T", "U", "Ü", "V", "Y", "Z", "Ğ"};
+static const unsigned char SPELL_LETTERS[SPELL_COUNT][SPELL_MAX + 1] = {{22,16,18,255}, {6,10,13,255}, {0,19,9,255}, {1,0,13,255}, {12,23,21,255}, {14,23,27,255}, {0,26,9,255}, {7,17,27,255}, {20,24,22,255}, {12,5,4,10,255}, {5,13,14,0,255}, {24,27,24,14,255}, {16,12,23,13,255}, {13,0,13,5,255}, {4,5,25,5,255}, {12,23,27,23,255}, {14,0,20,0,255}};
+static const unsigned short SPELL_FROM[SPELL_MAX + 2] = {0, 0, 0, 0, 9, 17, 17, 17, 17, 17};

@@ -1244,12 +1244,13 @@ static void balloon(const Game& g, int cx, int top, int s) {
 
 // Three to a row (the tilt games share the second), the way home below: 104 px tiles, clear of the round corners.
 static void scene_toys(const Game& g) {
-    // -1 the balloon, -2 the sums, -3 the pairs (two cards), -4 the page arrow
-    static const int icons[TOY_COUNT] = {IC_STAR, IC_NOTE, IC_MIRROR, -2, -3, IC_HEART, IC_CLOUD, IC_BALL, -1, -4, IC_HOUSE};
+    // -1 the balloon, -2 the sums, -3 the pairs (two cards), -4 the page arrow, -5 letters, -6 spelling
+    static const int icons[TOY_COUNT] = {IC_STAR, IC_NOTE, IC_MIRROR, -2, -3, IC_HEART, IC_CLOUD, IC_BALL, -1, -5, -6,
+                                         -4, IC_HOUSE};
     header(g, T(S_TOYS), true);
     u16 pink = rgb(0xFF, 0x7A, 0xB8);
     for (int i = 0; i < TOY_COUNT; i++) {
-        if (!toy_on(i, g.toy_page)) continue;
+        if (!g.toy_shown(i)) continue;
         int cx, cy;
         toy_at(i, &cx, &cy);
         rrect(cx - 52, cy - 52, cx + 52, cy + 52, 18, SEL, i == g.sel ? PAL[UP_ACCENT[g.look()]] : i == TOY_LOVE ? pink : TRACK, 3);
@@ -1261,6 +1262,15 @@ static void scene_toys(const Game& g) {
             icon(IC_HEART, 5 + beat, cx - UP_ICON_W * (5 + beat) / 2, cy - 14 - UP_ICON_H * (5 + beat) / 2 + bob);
             text_fit(T(S_LOVE_BTN), cx, cy + 30, 1, INK);
         } else if (icons[i] == -2) text("1+2", cx, cy - 12 + bob, scale - 3, YELLOW);   // the sums
+        else if (icons[i] == -5) text("Aa", cx, cy - 16 + bob, scale - 2, rgb(0x4C, 0xC9, 0xF0));   // letters
+        else if (icons[i] == -6) {         // spelling: three boxes, two of them filled
+            static const char* const L[3] = {"E", "V", ""};
+            for (int k = 0; k < 3; k++) {
+                int bx = cx - 42 + k * 30;
+                rrect(bx - 1, cy - 16 + bob, bx + 25, cy + 16 + bob, 5, SEL, k == 2 ? LILAC : TRACK, 2);
+                text(L[k], bx + 12, cy - 8 + bob, 2, INK);
+            }
+        }
         else if (icons[i] == -3) {         // two cards, one face down, one with a star
             rrect(cx - 40, cy - 30 + bob, cx - 4, cy + 22 + bob, 6, rgb(0x6C, 0x5C, 0xE7), LILAC, 2);
             rrect(cx + 4, cy - 30 + bob, cx + 40, cy + 22 + bob, 6, INK, LILAC, 2);
@@ -2071,22 +2081,86 @@ static void scene_pairs(const Game& g) {
     particles(g);
 }
 
+// The end of a round (sums, letters, words): her happy face, SÜPER!, a star per one right at the first try.
+static void round_done(const Game& g, int n, int right) {
+    unicorn_front(g, M_HAPPY, 22, 2);
+    text_fit(T(S_SUPER), SCREEN_W / 2, 190, 4, YELLOW);
+    for (int i = 0; i < n; i++) icon(IC_STAR, 4, SCREEN_W / 2 - n * 24 + i * 48 + 6, 260);
+    for (int i = right; i < n; i++)        // the ones not got: just their outline
+        fill(SCREEN_W / 2 - n * 24 + i * 48 + 6, 260, SCREEN_W / 2 - n * 24 + i * 48 + 42, 292, BLACK);
+    particles(g);
+}
+
+// Touch to hear it again: a round button with a note, over the letter or the word.
+static void ear(const Game& g, int cy) {
+    int pulse = g.calm() ? 0 : wave(now(g), 1600, 3);
+    rrect(SCREEN_W / 2 - 46 - pulse, cy - 46 - pulse, SCREEN_W / 2 + 46 + pulse, cy + 46 + pulse, 46, SEL, LILAC, 3);
+    icon(IC_NOTE, 5, SCREEN_W / 2 - UP_ICON_W * 5 / 2, cy - UP_ICON_H * 5 / 2);
+}
+
+static void round_dots(int n, int at, int y) {   // how far into the round
+    for (int i = 0; i < n; i++) ellipse(SCREEN_W / 2 - (n - 1) * 12 + i * 24, y, 5, 5, i < at ? YELLOW : i == at ? LILAC : TRACK);
+}
+
+// A row of k tiles along the bottom (MATH_Y0..MATH_Y1): the shake on a wrong one, green on the right one.
+static void answer_tiles(const Game& g, int k, const char* const* label, int bad, u32 wrong_at, int good) {
+    u32 t = g.clock_ms + g.acc_ms;
+    for (int i = 0; i < k; i++) {
+        int cx = SCREEN_W / (2 * k) + i * SCREEN_W / k, half = SCREEN_W / (2 * k) - 8, shake = 0;
+        bool shaking = i == bad && wrong_at && t - wrong_at < MATH_SHAKE_MS;
+        if (shaking && !g.calm()) shake = wave(t - wrong_at, 150, 6);
+        u16 edge = i == good ? rgb(0x5E, 0xE0, 0x7A) : shaking ? rgb(0xFF, 0x5C, 0x6E) : i == g.sel ? LILAC : TRACK;
+        rrect(cx - half + shake, MATH_Y0 + 4, cx + half + shake, MATH_Y1 - 4, 18, SEL, edge, 3);
+        text(label[i], cx + shake, (MATH_Y0 + MATH_Y1) / 2 - 20, 5, INK);
+    }
+}
+
+// SC_LETTER: she says a letter ("şşş... şemsiye"), three letters to touch; found, it shows with its word.
+static void scene_letter(const Game& g) {
+    header(g, T(S_LETTERS), true);
+    house_button();
+    if (g.m_done_at) { round_done(g, MATH_ROUND, g.m_right); return; }
+    u16 green = rgb(0x5E, 0xE0, 0x7A);
+    if (g.m_right_at) {
+        text(LETTER_GLYPH[g.m_a], SCREEN_W / 2, 118, 8, green);
+        text_fit(LETTER_WORD[g.m_a], SCREEN_W / 2, 210, 3, INK);
+    } else ear(g, 190);
+    round_dots(MATH_ROUND, g.m_n, 280);
+    const char* label[3] = {LETTER_GLYPH[g.m_ans[0]], LETTER_GLYPH[g.m_ans[1]], LETTER_GLYPH[g.m_ans[2]]};
+    answer_tiles(g, 3, label, g.m_bad, g.m_wrong_at, g.m_right_at ? g.m_ok : -1);
+    particles(g);
+}
+
+// SC_SPELL: she says a word, a box for each of its letters; the tiles under them hold the next letter.
+static void scene_spell(const Game& g) {
+    header(g, T(S_SPELL), true);
+    house_button();
+    if (g.w_done_at) { round_done(g, SPELL_ROUND, g.w_right); return; }
+    u16 green = rgb(0x5E, 0xE0, 0x7A);
+    ear(g, 152);
+    int n = g.spell_len(), w = spell_box_w(n), sc = w >= 56 ? 5 : w >= 42 ? 4 : 3;
+    for (int i = 0; i < n; i++) {
+        int x = spell_box_x(n, i);
+        u16 edge = g.w_word_at ? green : i == g.w_got ? LILAC : TRACK;
+        rrect(x - w / 2, SPELL_BOX_Y - 32, x + w / 2, SPELL_BOX_Y + 32, 10, SEL, edge, 3);
+        if (i < g.w_got) text(ALPHA[SPELL_LETTERS[g.w_word][i]], x, SPELL_BOX_Y - sc * 4, sc, g.w_word_at ? green : INK);
+    }
+    round_dots(SPELL_ROUND, g.w_n, 282);
+    if (!g.w_word_at) {
+        const char* label[4];
+        for (int i = 0; i < g.w_k; i++) label[i] = ALPHA[g.w_ch[i]];
+        answer_tiles(g, g.w_k, label, g.w_bad, g.w_wrong_at, -1);
+    }
+    particles(g);
+}
+
 // SC_MATH: "3 + 2 = ?" with apples to count, three answers to touch; a round of MATH_ROUND sums.
 static void scene_math(const Game& g) {
     header(g, T(S_MATH), true);
     house_button();
     u32 t = g.clock_ms + g.acc_ms;
     bool right = g.m_right_at != 0;
-    if (g.m_done_at) {                     // the round: her happy face, SÜPER!, a star per sum right at the first try
-        unicorn_front(g, M_HAPPY, 22, 2);
-        text_fit(T(S_SUPER), SCREEN_W / 2, 190, 4, YELLOW);
-        for (int i = 0; i < MATH_ROUND; i++)
-            icon(i < g.m_right ? IC_STAR : IC_STAR, 4, SCREEN_W / 2 - MATH_ROUND * 24 + i * 48 + 6, 260);
-        for (int i = g.m_right; i < MATH_ROUND; i++)   // the ones not got: just their outline
-            fill(SCREEN_W / 2 - MATH_ROUND * 24 + i * 48 + 6, 260, SCREEN_W / 2 - MATH_ROUND * 24 + i * 48 + 42, 292, BLACK);
-        particles(g);
-        return;
-    }
+    if (g.m_done_at) { round_done(g, MATH_ROUND, g.m_right); return; }
     char q[24] = "", n[8];
     utoa(g.m_a, n); cat(q, n); cat(q, g.m_op ? " - " : " + ");
     utoa(g.m_b, n); cat(q, n); cat(q, " = ");
@@ -3368,6 +3442,8 @@ void render_band(const Game& g, u16* buf, int y0, int y1) {
     case SC_BALLOON: scene_balloon(g); break;
     case SC_MATH: scene_math(g); break;
     case SC_PAIRS: scene_pairs(g); break;
+    case SC_LETTER: scene_letter(g); break;
+    case SC_SPELL: scene_spell(g); break;
     case SC_DRESS: scene_dress(g); break;
     case SC_ALBUM: scene_album(g); break;
     case SC_LOUNGE: scene_lounge(g); break;
