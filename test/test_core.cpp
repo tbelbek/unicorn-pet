@@ -1701,6 +1701,38 @@ TEST(save_v11_loads_into_v12) {
 // The child's birthday (a made-up date here; the real one is only ever typed on the parent page): on the day,
 // the first quiet moment at home awake, once a year: a cake with a candle per year, Happy Birthday, then her
 // wish. Not the day before or after, not at bedtime; the holiday song gives way to it.
+TEST(the_parents_voice_message) {
+    Game g = hatched();
+    g.set_wall(at(2026, 3, 10, 10, 0));
+    for (int i = 0; i < 80; i++) { g.screen_on = 1; g.idle_ms = 0; g.tick(100); g.take_sfx(); }   // past her hello
+    CHECK(!g.envelope());
+    g.message_arrived(0); CHECK(!g.envelope());    // no such message
+    g.message_arrived(0x8123);                     // the played bit is not the listener's to set
+    EQ(g.s.msg_id, 0x123); CHECK(g.envelope()); CHECK(g.want_save);
+    EQ(g.take_sfx(), SFX_KNOCK);                   // knock knock: something came
+    shot(g, "58_voice_message");
+    int mid = (ENV_X0 + ENV_X1) / 2, y = (ENV_Y0 + ENV_Y1) / 2;
+    Settings quiet = g.settings(); quiet.v[K_VOLUME] = VOL_OFF;   // volume off: no sound, so not heard yet
+    g.apply_settings(g.s.cfg_rev + 1, quiet, 1u << K_VOLUME);
+    g.input(IN_TOUCH, mid, y); g.take_sfx();
+    EQ(g.s.msg_id, 0x123);
+    quiet.v[K_VOLUME] = VOL_NORMAL; g.apply_settings(g.s.cfg_rev + 1, quiet, 1u << K_VOLUME);
+    g.input(IN_TOUCH, mid, y);
+    EQ(g.take_sfx(), SFX_MESSAGE); EQ(g.s.msg_id, 0x123 | MSG_PLAYED);
+    g.input(IN_TOUCH, mid, y);                     // again, as often as she likes; still played
+    EQ(g.take_sfx(), SFX_MESSAGE); EQ(g.s.msg_id, 0x123 | MSG_PLAYED);
+    u8 buf[SAVE_SIZE]; g.save(buf);                // a restart: the id stays, the audio is gone until it comes again
+    Game h; h.init(4); CHECK(h.load(buf, SAVE_SIZE)); h.set_wall(at(2026, 3, 10, 11, 0));
+    for (int i = 0; i < 80; i++) { h.screen_on = 1; h.idle_ms = 0; h.tick(100); h.take_sfx(); }
+    EQ(h.s.msg_id, 0x123 | MSG_PLAYED); CHECK(!h.envelope());
+    h.message_arrived(0x123);                      // the same one again: heard stays heard, no knock
+    CHECK(h.envelope()); EQ(h.s.msg_id, 0x123 | MSG_PLAYED); EQ(h.take_sfx(), SFX_NONE);
+    h.message_arrived(0x77);                       // a new one
+    EQ(h.s.msg_id, 0x77); EQ(h.take_sfx(), SFX_KNOCK);
+    h.set_wall(at(2026, 3, 10, 21, 30));           // at bedtime it arrives silently
+    h.message_arrived(0x78); EQ(h.s.msg_id, 0x78); EQ(h.take_sfx(), SFX_NONE);
+}
+
 TEST(the_childs_birthday_party) {
     EQ(kid_date(2019, 6, 19), (u16)(19 << 9 | 6 << 5 | 19));
     EQ(kid_date(2021, 2, 29), 0); CHECK(kid_date(2020, 2, 29)); EQ(kid_date(2019, 13, 1), 0); EQ(kid_date(2019, 4, 31), 0);
@@ -4219,11 +4251,34 @@ TEST(tv_test_mode_listens_only_to_lasting_sound) {
 TEST(radio_link_policy) {
     Game g = routine_game();
     g.set_wall(at(2026, 11, 3, 12, 0)); g.tick(100);
-    EQ(g.link(), LINK_OFF);                    // radio off by default
+    EQ(g.link(), LINK_NOW);                    // on battery: a sync at once after starting
+    g.settings_synced(g.sync_mark());
+    EQ(g.link(), LINK_OFF);                    // synced: radio off
     EQ(g.link(true), LINK_NOW);                // a TV sample waiting to go out
     plug(g, true); EQ(g.link(), LINK_STAY);    // on USB power: kept up
     g.wifi_stage = WST_WAIT; EQ(g.link(), LINK_OFF);   // the WiFi setup owns the radio
     g.wifi_stage = WST_OFF; plug(g, false); EQ(g.link(), LINK_OFF);
+    // battery syncs: once each time the screen lights; backing off away from home
+    auto quiet_for = [&](u32 ms, bool lit) {   // no link asked for in ms
+        for (u32 t = 0; t < ms; t += 1000) { g.screen_on = lit; if (lit) g.idle_ms = 0; g.tick(1000); g.take_sfx();
+            if (g.link() == LINK_NOW) return false; }
+        return true; };
+    auto lights = [&]() { g.screen_on = 0; g.tick(1000); g.screen_on = 1; g.idle_ms = 0; g.tick(1000); g.take_sfx();
+                          return g.link() == LINK_NOW; };
+    auto sync = [&]() { g.settings_synced(g.sync_mark()); };
+    CHECK(lights()); sync();
+    CHECK(quiet_for(30 * 60000, true));        // lit all along: once is enough
+    CHECK(quiet_for(2 * 3600000u, false));     // never in the dark
+    CHECK(lights()); sync();
+    CHECK(lights());                           // every lighting, however soon
+    for (u32 t = 0; t <= POLL_TRY_MS; t += 1000) { g.idle_ms = 0; g.tick(1000); g.take_sfx(); }
+    EQ(g.link(), LINK_OFF); EQ(g.poll_fails, 1);   // away from home: that try never synced
+    CHECK(!lights());                          // the lightings of the next 5 min: skipped
+    g.screen_on = 0; CHECK(quiet_for(POLL_AWAY_MS, false));
+    CHECK(lights()); sync(); EQ(g.poll_fails, 0);
+    g.screen_on = 0; g.tick(1000);
+    g.set_wall(at(2026, 11, 3, 21, 30)); g.polling = 0; g.poll_at = 0;
+    CHECK(!lights());                          // never at bedtime
     EQ(name_line(SFX_WAKE, V_AWAKE), NL_AWAKE); EQ(name_line(SFX_HELLO, V_HELLO), NL_BACK);
     EQ(name_line(SFX_HATCH, V_HELLO), NL_HELLO); EQ(name_line(SFX_EAT, V_YUM), -1);
 }
@@ -4485,7 +4540,7 @@ int main() {
         T(old_unix_return_time_falls_back), T(album_fills_one_picture_per_cared_day),
         T(garden_grows_with_cared_days), T(dreams_follow_her_day_and_vary),
         T(she_grows_up_and_never_back), T(milestones_celebrate_once), T(birthday_once_a_year),
-        T(warm_reunion_after_a_long_gap), T(save_layout_v6), T(save_v11_loads_into_v12), T(the_childs_birthday_party), T(a_foal_is_drawn_smaller),
+        T(warm_reunion_after_a_long_gap), T(save_layout_v6), T(save_v11_loads_into_v12), T(the_childs_birthday_party), T(the_parents_voice_message), T(a_foal_is_drawn_smaller),
         T(tricks_learned_over_the_days), T(parent_sets_the_clock), T(parent_sets_the_birthday),
         T(charging_on_the_sun_lounger), T(charging_at_night_and_elsewhere),
         T(bedtime_sways_then_sleeps_on_her_feet), T(put_to_bed_stays_asleep_till_morning), T(bedtime_edges),

@@ -8,11 +8,13 @@
 #include <lwip/priv/tcpip_priv.h>
 #include "net.h"
 #include "http_reply.h"
+#include "audio.h"
 #include "store.h"
 #include "wifi_setup.h"
 
 using namespace up;
 
+static const uint32_t MESSAGE_MS = 20000;   // up to 96 KB over the LAN
 static const uint32_t PING_MS = 2000, ANSWER_MS = 6000, HTTP_MS = 6000, POLL_MS = 60000, RETRY_MS = 60000;
 static const int BODY_MAX = 4096;          // the listener's JSON replies are small; anything bigger is refused
 static const char* const ANSWER_NAME[] = {"", "yes", "no", "unclear", "silent", "said", "tap_yes", "tap_no"};
@@ -28,10 +30,11 @@ struct Snap {                              // the core's state for /v1/status, r
     int rday_now;                          // her routine day now (Game::rday_now), -1 = no trusted clock
     int battery, fw, update, stars;
     int love;                              // ANNE BABA presses, settled (20 s after the last), -1 not yet known
+    u16 msg_have, msg_played;              // the voice message whose audio she holds, the one she listened to (0 none)
     bool plugged, valid;
 };
 struct Result { uint8_t kind, answer; uint32_t present; uint32_t rev; Settings page; SyncMark mark; };
-enum { R_ANSWER, R_CONFIG, R_SYNCED };
+enum { R_ANSWER, R_CONFIG, R_SYNCED, R_MESSAGE };   // R_MESSAGE: rev carries the message id
 struct Job { volatile bool full; int question, kind; uint32_t len, local_s; uint8_t* wav; };
 
 static SemaphoreHandle_t mx, talk;         // mx: the shared data below; talk: one HTTP conversation at a time
@@ -48,6 +51,8 @@ static ListenerConf conf;
 static bool conf_ok;
 static IPAddress ip;                       // the listener, resolved once per connection
 static uint8_t* jbuf;                      // a journal entry on its way out
+static char* mbuf;                         // PSRAM: a voice message on its way in (headers, then the pack)
+static const int MBUF_SIZE = AUDIO_MESSAGE_MAX + 1024;
 
 // ---- HTTP -------------------------------------------------------------------------------------------
 static int32_t left(uint32_t deadline) { int32_t ms = (int32_t)(deadline - millis()); return ms > 0 ? ms : 0; }
@@ -117,8 +122,8 @@ static char rbuf[BODY_MAX + 1024 + 1];     // a reply: headers and at most BODY_
 // One request, with one deadline of `ms` over all of it: resolving, connecting, sending and the whole reply (a
 // listener that trickles bytes cannot hold the net task). Returns the status (negative: no connection, too
 // slow, too big or not HTTP), the JSON reply (at most BODY_MAX) in *reply.
-static int http(const char* method, const char* path, const uint8_t* body, uint32_t len, const char* type,
-                uint32_t ms, const char* const* headers, String* reply) {
+static int http_into(const char* method, const char* path, const uint8_t* body, uint32_t len, const char* type,
+                     uint32_t ms, const char* const* headers, char* buf, int cap, int* at, int* blen) {
     uint32_t deadline = millis() + ms;
     if (!conf_ok || !resolve(deadline)) return -1;
     NetworkClient c;
@@ -132,24 +137,33 @@ static int http(const char* method, const char* path, const uint8_t* body, uint3
     head += "\r\n";
     if (!send_all(c.fd(), (const uint8_t*)head.c_str(), head.length(), deadline) ||
         (len && !send_all(c.fd(), body, len, deadline))) { c.stop(); return -3; }
-    int got = 0, st = 0, at = 0, blen = 0, whole = 0;
+    int got = 0, st = 0, whole = 0;
     while (!whole) {
         if (left(deadline) <= 0) { whole = -3; break; }
         int a = c.available();
         if (a > 0) {
-            if (got == (int)sizeof rbuf - 1) { whole = -2; break; }   // more than a reply of ours
-            int r = c.read((uint8_t*)rbuf + got, a < (int)sizeof rbuf - 1 - got ? a : (int)sizeof rbuf - 1 - got);
+            if (got == cap - 1) { whole = -2; break; }   // more than a reply of ours
+            int r = c.read((uint8_t*)buf + got, a < cap - 1 - got ? a : cap - 1 - got);
             if (r > 0) got += r;
-            whole = http_reply(rbuf, got, false, &st, &at, &blen);
-        } else if (int r = recv(c.fd(), rbuf + got, 1, MSG_PEEK | MSG_DONTWAIT);
+            whole = http_reply(buf, got, false, &st, at, blen);
+        } else if (int r = recv(c.fd(), buf + got, 1, MSG_PEEK | MSG_DONTWAIT);
                    r == 0 || (r < 0 && errno != EAGAIN && errno != EWOULDBLOCK)) {   // the server closed (connected() misses it)
-            whole = http_reply(rbuf, got, true, &st, &at, &blen);
+            whole = http_reply(buf, got, true, &st, at, blen);
         } else if (r < 0) {
             delay(5);
         }
     }
     c.stop();                              // also the abort: the deadline passed
     if (whole != 1) return whole == -2 ? -2 : -3;
+    return st;
+}
+
+// http_into() with the JSON reply (at most BODY_MAX) in *reply
+static int http(const char* method, const char* path, const uint8_t* body, uint32_t len, const char* type,
+                uint32_t ms, const char* const* headers, String* reply) {
+    int at = 0, blen = 0;
+    int st = http_into(method, path, body, len, type, ms, headers, rbuf, sizeof rbuf, &at, &blen);
+    if (st < 0) return st;
     if (reply) {
         if (blen > BODY_MAX) return -2;
         rbuf[at + blen] = 0;
@@ -260,6 +274,8 @@ static String status_json(const Snap& sn, const Settings& st, u32 rev) {
     u16 kb = st.v[K_KID_BDAY];             // reported back unchanged: the toy never edits it
     if (kb) { snprintf(t, sizeof t, "%04d-%02d-%02d", 2000 + (kb >> 9), kb >> 5 & 15, kb & 31); s["kid_bday"] = t; }
     else s["kid_bday"] = "";
+    doc["message"] = sn.msg_have;          // the listener offers its message when this differs
+    if (sn.msg_played) doc["message_played"] = sn.msg_played;
     if (sn.love >= 0) doc["love"] = sn.love;   // the listener sends new presses to the parents' Telegram
     doc["battery"] = sn.battery; doc["plugged"] = sn.plugged; doc["fw"] = sn.fw; doc["update"] = sn.update;
     JsonObject day = doc["day"].to<JsonObject>();
@@ -276,6 +292,24 @@ static String status_json(const Snap& sn, const Settings& st, u32 rev) {
     String out;
     serializeJson(doc, out);
     return out;
+}
+
+// GET /v1/message: the parents' voice message (one-clip UPO1 pack) into the audio task's buffer. Kept only
+// when it is whole and plays; else the next status offers it again.
+static void fetch_message(int id) {
+    if (!mbuf) return;
+    char path[32];
+    snprintf(path, sizeof path, "/v1/message?id=%d", id);
+    int at = 0, blen = 0;
+    int st = http_into("GET", path, nullptr, 0, nullptr, MESSAGE_MS, nullptr, mbuf, MBUF_SIZE, &at, &blen);
+    up::Clip probe;
+    if (st != 200 || blen > AUDIO_MESSAGE_MAX ||
+        !up::pack_clip((const u8*)mbuf + at, blen, 0, 0, &probe) || !audio_message((const uint8_t*)mbuf + at, blen)) {
+        Serial.printf("message %d: not taken (%d, %d bytes)\n", id, st, blen);
+        return;
+    }
+    Result r = {R_MESSAGE, 0, 0, (uint32_t)id, {}, {}};
+    push(r);
 }
 
 // GET /v1/config (a newer page config), then POST /v1/status with the result; the core applies the same
@@ -299,10 +333,13 @@ static void sync_now() {
         Result r = {R_CONFIG, 0, present, new_rev, page, {}};
         push(r);
     } else new_rev = sn.rev;
-    String st = status_json(sn, merged, new_rev);
-    if (http("POST", "/v1/status", (const uint8_t*)st.c_str(), st.length(), "application/json", HTTP_MS, nullptr, nullptr) == 200) {
+    String st = status_json(sn, merged, new_rev), reply;
+    if (http("POST", "/v1/status", (const uint8_t*)st.c_str(), st.length(), "application/json", HTTP_MS, nullptr, &reply) == 200) {
         Result r = {R_SYNCED, 0, 0, new_rev, page, sn.mark};   // clears only the edits this status carried
         push(r);
+        JsonDocument doc;
+        int id = deserializeJson(doc, reply) ? 0 : doc["message"] | 0;
+        if (id > 0 && id <= MSG_ID_MAX && id != sn.msg_have) fetch_message(id);
     }
 }
 
@@ -449,6 +486,7 @@ void net_begin() {
     answer_job.wav = (uint8_t*)ps_malloc(cap);
     tv_job.wav = (uint8_t*)ps_malloc(cap);
     jbuf = (uint8_t*)ps_malloc(cap);
+    mbuf = (char*)ps_malloc(MBUF_SIZE);
     xTaskCreatePinnedToCore(net_task, "net", 12288, nullptr, 1, &task, 0);
 }
 
@@ -493,6 +531,8 @@ void net_poll(Game& g, uint32_t now) {
         snap.plugged = g.plugged;
         snap.fw = g.fw_version;
         snap.update = g.update_waiting() ? g.update_ver : 0;
+        snap.msg_have = g.msg_ready ? g.s.msg_id & MSG_ID_MAX : 0;
+        snap.msg_played = g.s.msg_id & MSG_PLAYED ? g.s.msg_id & MSG_ID_MAX : 0;
         if (love_live < 0) { love_live = g.s.love; snap.love = love_live; }   // at boot: settled, nothing to tell
         snap.valid = true;
         if (!last_nets || now - last_nets >= 10000) { last_nets = now ? now : 1; nets_n = wifi_known(nets, WIFI_KNOWN_MAX); }
@@ -517,6 +557,7 @@ void net_poll(Game& g, uint32_t now) {
     while (xQueueReceive(results, &r, 0) == pdTRUE) {
         if (r.kind == R_ANSWER) g.listen_result(r.answer);
         else if (r.kind == R_CONFIG) g.apply_settings(r.rev, r.page, r.present);
+        else if (r.kind == R_MESSAGE) g.message_arrived((u16)r.rev);
         else g.settings_synced(r.mark);
     }
 }

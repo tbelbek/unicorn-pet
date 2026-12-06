@@ -170,7 +170,7 @@ static const u8 VOICE_OF[SFX_COUNT] = {
     V_NONE, V_NONE, V_HELLO, V_YUM, V_PLAY, V_BATH, V_SLEEPY, V_AWAKE, V_TIRED,   // NONE TAP HATCH .. REFUSE
     V_NONE, V_GIGGLE, V_NONE, V_YAY, V_BYE, V_NONE, V_HELLO,                      // INFO PET POP CHEER BYE KNOCK HELLO
     V_NONE, V_NONE, V_NONE, V_NONE, V_NONE, V_PRETTY, V_NONE, V_REST,              // NOTE1-3 CHOOSE LAND DRESS ECHO CHARGE
-    V_NONE, V_NONE, V_NONE, V_NONE};                                                // the songs, SAY
+    V_NONE, V_NONE, V_NONE, V_NONE, V_NONE};                                        // the songs, SAY, MESSAGE
 enum { VOICE_GAP_MS = 1500, VOICE_REPEAT_MS = 8000 };   // never over each other; the same line not again soon
 
 void Game::cue(int id, int line) {
@@ -303,6 +303,31 @@ u16 kid_date(int year, int month, int day) {
     if (year < 2000 || year > 2127 || month < 1 || month > 12 || day < 1 || day > DAYS[month - 1] ||
         (month == 2 && day == 29 && !leap)) return 0;
     return (u16)((year - 2000) << 9 | month << 5 | day);
+}
+
+void Game::check_poll() {
+    if (plugged || wifi_busy()) { polling = 0; return; }   // on USB the link stays anyway
+    if (polling) {
+        if (since(poll_at) >= POLL_TRY_MS) { polling = 0; if (poll_fails < POLL_BACKOFF_MAX) poll_fails++; }
+        return;
+    }
+    bool lit_now = screen_on && !poll_lit;
+    poll_lit = screen_on;
+    if (!lit_now || bedtime() != BED_NONE) return;
+    if (poll_fails && poll_at && since(poll_at) < (u32)POLL_AWAY_MS << (poll_fails - 1)) return;   // away from home
+    polling = 1;
+    poll_at = stamp();
+}
+
+void Game::message_arrived(u16 id) {
+    id &= MSG_ID_MAX;
+    if (!id) return;
+    msg_ready = 1;
+    dirty = 1;
+    if (id == (s.msg_id & MSG_ID_MAX)) return;   // the one she has, again after a restart: heard stays heard
+    s.msg_id = id;
+    want_save = 1;
+    if (scene == SC_HOME && screen_on && !bedtime() && !party) cue(SFX_KNOCK);   // knock knock: something came
 }
 
 bool Game::kid_birthday() const {          // today is the child's birthday (29 February: the 28th in other years)
@@ -1764,6 +1789,10 @@ void Game::input(int type, int x, int y) {
             } else if (y < HEADER_Y1) {
                 go(SC_INFO);
                 cue(SFX_INFO);
+            } else if (envelope() && x >= ENV_X0 && x <= ENV_X1 && y >= ENV_Y0 && y <= ENV_Y1) {
+                cue(SFX_MESSAGE);          // the board plays the parents' message (again, as often as she likes)
+                if (!quiet() && !(s.msg_id & MSG_PLAYED)) { s.msg_id |= MSG_PLAYED; want_save = 1; }   // heard: the listener tells them
+                dirty = 1;
             } else if (x >= PET_X0 + pet_x && x <= PET_X1 + pet_x && y >= PET_Y0 && y <= PET_Y1) {
                 pet();
             }
@@ -2319,7 +2348,7 @@ u32 Game::tick(u32 dt) {
     left -= d;
     acc_ms += d;
     while (acc_ms >= STEP_MS) {
-        if (s.hatched) { check_bedtime(); check_routine(); check_tv(); acc_news(); }   // every step (dark fast-forward too)
+        if (s.hatched) { check_bedtime(); check_routine(); check_tv(); acc_news(); check_poll(); }   // every step (dark fast-forward too)
         if (!screen_on && s.hatched && (scene == SC_HOME || scene == SC_SLEEP || scene == SC_AWAY ||
                                         scene == SC_LOUNGE)) {
             u32 n = acc_ms - acc_ms % STEP_MS;
@@ -2834,11 +2863,12 @@ void Game::level_result(int db, int loud_pct) {
 }
 
 // What the radio should do (fw: net.cpp). The WiFi setup owns it while it runs; on USB power the link stays
-// up (settings sync, journal, samples, answers without a join); on battery only for her question (the join
-// starts while she is still asking) or a TV sample waiting to be sent.
+// up (settings sync, journal, samples, answers without a join); on battery for her question (the join
+// starts while she is still asking), a TV sample waiting to be sent, or a sync now and then (check_poll).
 int Game::link(bool sample_waiting) const {
     if (wifi_busy()) return LINK_OFF;
     if (plugged) return LINK_STAY;
+    if (polling) return LINK_NOW;          // a battery sync (check_poll)
     if ((scene == SC_ASK && r_stage <= RS_LISTEN) || sample_waiting) return LINK_NOW;
     return LINK_OFF;
 }
@@ -2882,6 +2912,7 @@ SyncMark Game::sync_mark() const {
 }
 
 void Game::settings_synced(const SyncMark& sent) {   // the page has these: clear what was not edited since
+    polling = poll_fails = 0;              // a battery sync is done: the link may go
     u16 was = s.cfg_dirty;
     for (int k = 0; k < K_COUNT; k++)
         if ((sent.dirty >> k & 1) && cfg_gen[k] == sent.gen[k]) s.cfg_dirty &= (u16)~(1 << k);

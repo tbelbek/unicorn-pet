@@ -1591,6 +1591,25 @@ static void trick_props(const Game& g, int dy, u32 t) {
     }
 }
 
+// The parents' voice message: a letter with a heart seal, top right; it hops while she has not heard it yet.
+static void envelope(const Game& g) {
+    static const u16 PAPER = rgb(0xFF, 0xF6, 0xE6), FOLD = rgb(0xE8, 0xD2, 0xB4), EDGE = rgb(0x8A, 0x6A, 0x4A);
+    bool fresh = !(g.s.msg_id & MSG_PLAYED);
+    int dy = fresh && !g.calm() ? arc(now(g) % 1500, 600, 10) : 0;
+    int x0 = ENV_X0 + 6, x1 = ENV_X1 - 6, y0 = ENV_Y0 + 14 + dy, y1 = ENV_Y1 - 6 + dy, w = x1 - x0, h = (y1 - y0) * 3 / 5;
+    rrect(x0, y0, x1, y1, 6, PAPER, EDGE, 3);
+    for (int x = x0 + 3; x < x1 - 3; x++) {             // the flap: a V from the top corners, 3 px thick
+        int d = x - x0 < w / 2 ? x - x0 : x1 - x, y = y0 + 2 + d * h / (w / 2);
+        fill(x, y0 + 3, x + 1, y, FOLD);
+        fill(x, y, x + 1, y + 3, EDGE);
+    }
+    int cx = (x0 + x1) / 2, cy = y0 + h + 2;              // the seal: a heart where the flap meets
+    ellipse(cx - 5, cy - 3, 6, 6, PINK);
+    ellipse(cx + 5, cy - 3, 6, 6, PINK);
+    for (int r = 0; r < 9; r++) fill(cx - 10 + r, cy - 1 + r, cx + 11 - r, cy + r, PINK);
+    if (fresh) sparkle(x1 - 2, y0 - 4, 2, YELLOW);
+}
+
 static void scene_home(const Game& g) {
     char day[64];                           // days she was cared for, not powered hours
     fmt(day, S_DAYS, g.s.care_days ? g.s.care_days : 1);
@@ -1682,6 +1701,7 @@ static void scene_home(const Game& g) {
     squash_now = 0;
     turn = 1;
     butterfly(g);
+    if (g.envelope()) envelope(g);
     if (g.memory_new && g.memory_at && g.s.care_days) {   // today's picture floats up to her name
         int p = (int)(t - g.memory_at);
         p = p < 0 ? 0 : p > MEMORY_SHOW_MS ? MEMORY_SHOW_MS : p;

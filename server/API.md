@@ -94,3 +94,28 @@ when the toy already has exactly the merged settings (so its next GET is a 304),
 both. A missing or non-numeric `X-Config-Rev` always gets the full config. `day` is stored under the Mac's
 date when it arrives. The parent page opens without the PIN only in a browser on the Mac itself
 (`http://localhost:8765/`, which is also where `/tv` lives).
+
+## The parents' voice messages (added)
+The reverse of the toy box's love button: a parent sends a Telegram voice message, the toy plays it to the
+child. A second bot of the parents' own (personal.json `"voice_bot": {"token": …}`; never in the repo), read by
+the listener with `getUpdates` (server/voicebot.py; private chats only, the update offset kept in state.json).
+- **Pairing**: the Oyuncak tab's "Telefon eşleştir" shows a one-time code, valid 10 minutes; the parent sends it to
+  the bot and that Telegram user may send messages from then on. Already paired phones are told when a new one
+  pairs. At most 20 wrong codes an hour from anyone, then no code is checked. The parent PIN never goes to Telegram.
+- **A message**: a voice note of at most 1 MB is fetched, cut at 30 s (the sender's `duration` is not trusted),
+  loudness evened out, and encoded as a one-clip UPO1 pack (tools/voice.py's Opus settings, ≤ 96 KB). It gets a
+  random id 1..32767, different from the last one and from what the toy reported; a newer message replaces it.
+
+| Method | Path | Request | Response |
+|---|---|---|---|
+| POST | `/v1/status` | adds `"message": <id of the message whose audio the toy holds, 0 none>`, `"message_played": <id>` once the child played it | adds `"message": <id>` while the listener's message differs from the toy's |
+| GET | `/v1/message?id=<id>` | `X-Token` | the pack (binary), 404 once a newer message replaced it |
+
+The toy keeps the audio in RAM only (Save::msg_id keeps the id, bit 15 = played): after a restart it reports 0 and
+fetches the same message again, which neither knocks nor un-plays it. It shows an envelope on the home screen (not
+asleep, not at a party); a tap plays it, as often as she likes. The first `message_played` for a message makes the
+bot answer "Dinlendi ✓" under the parent's voice note (once). On battery the toy also joins now and then for one
+sync (core Game::check_poll): once each time the screen lights, never in the dark or at bedtime; a try that cannot
+sync (away from home) skips the lightings of the next 5 min, then 10, then 20. The bot tells the sender when the toy last reported
+battery power. Nothing the bot says carries
+the child's name.

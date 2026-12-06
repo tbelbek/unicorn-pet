@@ -39,6 +39,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 import routines  # noqa: E402  (question keys and the wording she uses)
 import parent  # noqa: E402
+import voicebot  # noqa: E402
 
 VERSION = 1
 PERSONAL = Path(os.environ.get("UNICORN_PERSONAL", "~/.config/unicorn-pet/personal.json")).expanduser()
@@ -94,6 +95,7 @@ def load_config():
     cfg["tv"] = Path(cfg["tv_dir"]).expanduser()
     cfg["state"] = Path(os.environ.get("UNICORN_STATE", DATA / "state.json"))
     cfg["answers"] = Path(os.environ.get("UNICORN_ANSWERS", DATA / "answers"))
+    cfg["messages"] = Path(os.environ.get("UNICORN_MESSAGES", DATA / "messages"))   # the parents' voice messages
     return cfg
 
 
@@ -428,7 +430,7 @@ YAMNET_LABELS = {0: "Speech", 1: "Child speech", 2: "Conversation", 3: "Narratio
 class Handler(BaseHTTPRequestHandler):
     server_version = "unicorn-listener"
     timeout = SOCKET_TIMEOUT  # per socket read/write (StreamRequestHandler applies it)
-    cfg = whisper = store = auth = None
+    cfg = whisper = store = auth = bot = None
 
     def log_message(self, fmt, *args):  # method, path, status: never headers, PINs or transcripts
         sys.stderr.write(f"{datetime.now():%Y-%m-%d %H:%M:%S} {self.client_address[0]} {fmt % args}\n")
@@ -520,6 +522,18 @@ class Handler(BaseHTTPRequestHandler):
                     self.end_headers()
                 else:
                     self.send(200, res)
+        elif path == "/v1/message":
+            if self.authorised():
+                try:
+                    mid = int(q.get("id", [""])[0])
+                except ValueError:
+                    return self.send(400, {"error": "id"})
+                with self.store.lock:
+                    data = self.bot.message(self.store.load(), mid)
+                if data is None:
+                    self.send(404, {"error": "no such message"})
+                else:
+                    self.send(200, body=data, ctype="audio/x-unicorn-pack")
         elif path == "/login":
             self.send(200, body=parent.login_page(), ctype="text/html")
         elif path in ("/", "/tv"):
@@ -528,7 +542,8 @@ class Handler(BaseHTTPRequestHandler):
                 with self.store.lock:
                     state = self.store.load()
                 body = {"rutinler": lambda: parent.tab_rutinler(state), "gunluk": lambda: parent.tab_gunluk(self.cfg),
-                        "tv": lambda: parent.tab_tv(self.cfg, state), "oyuncak": lambda: parent.tab_oyuncak(state)}
+                        "tv": lambda: parent.tab_tv(self.cfg, state),
+                        "oyuncak": lambda: parent.tab_oyuncak(state, self.bot.code_shown() if self.bot.token else None)}
                 tab = tab if tab in body else "rutinler"
                 err = q.get("e", [""])[0]
                 note = f'<p class="note">Kaydedilemedi: {html.escape(err)}</p>' if err else ""
@@ -551,9 +566,10 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/logout":
             self.auth.logout(self.sid())
             return self.redirect("/login", [("Set-Cookie", "sid=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict")])
-        if path in ("/settings", "/journal/delete", "/tv/label"):
+        if path in ("/settings", "/journal/delete", "/tv/label", "/voice/pair"):
             if self.parent_ok(page=path != "/tv/label"):
-                {"/settings": self.save_settings, "/journal/delete": self.delete_entry, "/tv/label": self.tv_label}[path]()
+                {"/settings": self.save_settings, "/journal/delete": self.delete_entry, "/tv/label": self.tv_label,
+                 "/voice/pair": self.voice_pair}[path]()
             return
         if path == "/v1/status":
             if self.authorised() and (b := self.body(64_000)) is not None:
@@ -561,11 +577,13 @@ class Handler(BaseHTTPRequestHandler):
                     with self.store.lock:
                         state = self.store.load()
                         before = state["toy"].get("love")
-                        state = parent.toy_report(state, json.loads(b))
+                        report = json.loads(b)
+                        state = parent.toy_report(state, report)
+                        extra = self.bot.status(state, report)   # a voice message to offer, "Dinlendi" to tell
                         self.store.save(state)
                 except (ValueError, TypeError, AttributeError) as e:  # a payload of the wrong shape: 400, not a dropped line
                     return self.send(400, {"error": str(e)})
-                self.send(200, {"ok": True})
+                self.send(200, {"ok": True, **extra})
                 n = love_news(before, state["toy"].get("love"))
                 if n:  # presses while the toy was out of reach arrive together: one message
                     telegram(self.cfg, love_text(n, state["toy"]["love"]))
@@ -637,6 +655,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.redirect(f"/?t={tab}&e={urllib.parse.quote(str(e))}")
         self.redirect(f"/?t={tab}")
 
+    def voice_pair(self):
+        if self.form() is not None:
+            self.bot.new_code()
+            self.redirect("/?t=oyuncak")
+
     def delete_entry(self):
         f = self.form()
         if f is not None:
@@ -697,6 +720,7 @@ class Server(ThreadingHTTPServer):
 def serve(cfg, whisper, port, max_connections=MAX_CONNECTIONS):
     Handler.cfg, Handler.whisper = cfg, whisper
     Handler.store, Handler.auth = parent.Store(cfg["state"]), parent.Auth(cfg.get("parent_pin", ""))
+    Handler.bot = voicebot.VoiceBot(cfg, Handler.store)
     return Server(("0.0.0.0", port), Handler, max_connections)
 
 
@@ -724,6 +748,7 @@ def main():
         print(f"warning: {e}; answers will get 503 until it works", file=sys.stderr)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))  # launchd stop: take whisper-server down too
     srv = serve(cfg, whisper, cfg["port"])
+    threading.Thread(target=Handler.bot.run, name="voicebot", daemon=True).start()   # off without voice_bot.token
     print(f"unicorn-listener on :{cfg['port']} (whisper {whisper.model.name}); parent page "
           f"http://{cfg['listener']}/", file=sys.stderr)
     try:

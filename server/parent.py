@@ -435,7 +435,24 @@ const r=await fetch('/tv/label',{{method:'POST',headers:{{'Content-Type':'applic
 if(r.ok)location.reload();else alert('Kaydedilemedi: '+r.status)}}</script>'''
 
 
-def tab_oyuncak(state):
+def _voice_card(state, pair):
+    """The parents' voice messages (server/voicebot.py): paired phones, a one-time code to pair another."""
+    v = state.get("voice", {})
+    n, msg = len(v.get("parents", [])), v.get("msg") or {}
+    code, until = pair
+    if code:
+        left = max(1, int((until - time.time()) // 60))
+        how = (f'<p>Telegram botuna şu kodu gönderin: <b style="font-size:1.6em;letter-spacing:.15em">{E(code)}</b> '
+               f'<span class="mut">({left} dk geçerli, tek kullanımlık)</span></p>')
+    else:
+        how = ('<form method="post" action="/voice/pair"><button>Telefon eşleştir</button></form>'
+               '<p class="mut">Kod 10 dakika geçerli olur; botu açıp kodu gönderin.</p>')
+    last = ("dinlendi" if msg.get("replied") else "bekliyor") if msg else "yok"
+    return (f'<h2>Sesli mesaj</h2><div class="card"><label>Eşleşmiş telefon <span>{n}</span></label>'
+            f'<label>Son mesaj <span>{last}</span></label>{how}</div>')
+
+
+def tab_oyuncak(state, pair=None):
     s, t = state["settings"], state["toy"]
     lang = "".join(f'<option value="{E(k)}" {"selected" if k == s["lang"] else ""}>{E(k.upper())}</option>' for k in LANGS)
     vol = "".join(f'<option value="{i}" {"selected" if i == s["volume"] else ""}>{n}</option>'
@@ -447,7 +464,7 @@ def tab_oyuncak(state):
             ("Yazılım sürümü", t.get("fw", "—")),
             ("Güncelleme", f"sürüm {t['update']} hazır (oyuncağın ayarlarından kurulur)" if t.get("update") else "yok"),
             ("“Annemi babamı seviyorum”", f"{t['love']} kez" if type(t.get("love")) is int else "—")]
-    return f'''{_pending(state)}<form method="post" action="/settings"><input type="hidden" name="_tab" value="oyuncak">
+    return (f'''{_pending(state)}<form method="post" action="/settings"><input type="hidden" name="_tab" value="oyuncak">
 <div class="card"><label>Dil <select name="lang">{lang}</select></label>
 <label>Ses <select name="volume">{vol}</select></label>
 <label>Parlaklık <input type="range" name="brightness" min="1" max="255" value="{E(str(s["brightness"]))}"></label>
@@ -456,6 +473,7 @@ def tab_oyuncak(state):
 <label>Çocuğun doğum günü <input type="date" name="kid_bday" value="{E(s.get("kid_bday", ""))}"></label>
 {_check("calm", s["calm"], "Sakin mod")}{_check("shake", s["shake"], "Sallama")}</div><button>Kaydet</button></form>
 <h2>Durum</h2><div class="card">{"".join(f"<label>{k} <span>{E(str(v))}</span></label>" for k, v in info)}</div>'''
+            + (_voice_card(state, pair) if pair is not None else ""))
 
 
 def form_patch(form, state):

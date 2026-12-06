@@ -6,6 +6,10 @@ bool audio_begin();          // after Wire.begin(); false if the codec does not 
 // child's name from voice_name.bin when lang is Turkish and the pack is there), else the sfx tune.
 // A new cue cuts the old one short.
 void audio_play(int sfx, int line = 0, int lang = 0, int clip = -1);
+// The parents' voice message (a one-clip UPO1 pack, checked): copied in for up::SFX_MESSAGE to play.
+// Any task; false while the old one is playing (the caller tries again later), or too big.
+enum { AUDIO_MESSAGE_MAX = 96 * 1024 };
+bool audio_message(const uint8_t* pack, uint32_t len);
 void audio_level(int level);  // 0 normal, 1 low, 2 off (parent setting)
 bool audio_busy();           // a tune, a line or a recording is under way (keeps the CPU awake)
 void audio_set_rail(void (*rail)(bool on));   // the codec's analog supply, switched with audio_sleep/wake

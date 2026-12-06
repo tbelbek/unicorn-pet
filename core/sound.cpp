@@ -66,7 +66,7 @@ static const struct { const Note* notes; int count; } TUNES[SFX_COUNT] = {
     {0, 0}, TUNE(TAP), TUNE(HATCH), TUNE(EAT), TUNE(PLAY), TUNE(WASH), TUNE(SLEEP), TUNE(WAKE),
     TUNE(REFUSE), TUNE(INFO), TUNE(PET), TUNE(POP), TUNE(CHEER), TUNE(BYE), TUNE(KNOCK), TUNE(HELLO),
     TUNE(NOTE1), TUNE(NOTE2), TUNE(NOTE3), TUNE(CHOOSE), TUNE(LAND), TUNE(DRESS), {0, 0}, TUNE(CHARGE),
-    TUNE(GRODORNA), {0, 0}, TUNE(BIRTHDAY), {0, 0},
+    TUNE(GRODORNA), {0, 0}, TUNE(BIRTHDAY), {0, 0}, {0, 0},
 };
 
 const Note* melody(int sfx, int* count) {

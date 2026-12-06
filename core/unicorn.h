@@ -36,6 +36,7 @@ enum Sfx { SFX_NONE, SFX_TAP, SFX_HATCH, SFX_EAT, SFX_PLAY, SFX_WASH, SFX_SLEEP,
            SFX_SONG_BAYRAM,      // songs.bin clip 0 only: a private file, nothing without it
            SFX_SONG_BIRTHDAY,    // Happy Birthday, a square-wave tune: the child's birthday party
            SFX_SAY,              // fw/data/letters.bin clip (take_sfx's clip): a letter's sound or a spelling word
+           SFX_MESSAGE,          // the parents' voice message (the board's message buffer; no tune of its own)
            SFX_COUNT };
 struct Note { u16 hz, ms; };             // hz = 0 is a rest
 const Note* melody(int sfx, int* count);
@@ -249,6 +250,7 @@ enum {
 // Persisted blob. Saved after every action and every AUTOSAVE_MS; the PWR key on this
 // board is a hardware power cut, so there is no "save on shutdown". Cosmetic state
 // (position, particles, mini-game) is deliberately not saved.
+enum { MSG_ID_MAX = 0x7FFF, MSG_PLAYED = 0x8000 };   // Save::msg_id
 struct Save {
     u8 version, character, hatched, muted;
     u32 age_s;                // powered lifetime since hatching
@@ -298,7 +300,8 @@ struct Save {
     u16 love;                 // v11: presses of the toy box's "I love mum and dad" (the parents see it)
     u16 song_day;             //      local day her holiday song last played (once on the day)
     u16 kid_bday;             // v12: the child's birthday from the parent page, kid_date() packed (0 = none)
-    u16 spare12;
+    u16 msg_id;               //      the parents' voice message she holds (1..MSG_ID_MAX, from the listener), MSG_PLAYED
+                              //      once she listened to it; 0 = none (v12's spare: no new version)
     u32 check;                // FNV-1a over everything above
 };
 enum { SAVE_VERSION = 12, SAVE_SIZE = sizeof(Save), SAVE_V1_SIZE = 24, SAVE_V2_SIZE = 28, SAVE_V3_SIZE = 32,
@@ -338,6 +341,10 @@ enum {
 // Radio policy the platform follows (Game::link): off by default; up for a question, a TV sample or a
 // pending upload; kept up while on USB power.
 enum Link { LINK_OFF, LINK_NOW, LINK_STAY };
+// On battery the link comes up for one sync (a parents' voice message, the page's settings) each time the screen
+// lights, never in the dark or at bedtime. A try that does not sync in POLL_TRY_MS (away from home: wifi_join tries
+// each known network for 8 s) skips the lightings of the next POLL_AWAY_MS, then twice that, up to 4x.
+enum { POLL_TRY_MS = 20000, POLL_AWAY_MS = 5 * 60000, POLL_BACKOFF_MAX = 3 };
 
 // Settings the parent page can change too (server/API.md): one plain array the platform serialises.
 // v[]: routines 0/1, questions (bit per Question: 1 = asked), wakes and bedtime in minutes of the day,
@@ -427,6 +434,10 @@ struct Game {
     u8 memory_new, album_unseen;          // a picture is waiting to float into the album
     u16 book;                             // the album book being looked at
     u8 party, party_arg;                  // a celebration on the home screen right now (Party)
+    u8 msg_ready;                         // the board holds Save::msg_id's audio (it is lost at a power cut)
+    u8 polling, poll_fails, poll_lit;     // a battery sync is under way (Link); tries in a row that did not sync;
+                                          // screen_on at the last check_poll (its lighting up)
+    u32 poll_at;                          // stamp() of the last battery sync try (0: none yet)
     u8 idle_count, trick_next;            // every second idle moment may be a trick, in turn
     u32 trick_at;                         // when the last trick started (0 = none yet)
     u32 match_at;                         // when the last match started (0 = none yet)
@@ -544,6 +555,9 @@ struct Game {
     int stage() const;                           // Stage, from the care days
     int look() const { return s.look ? s.look - 1 : s.character; }   // whose colours she wears (the name stays hers)
     int years() const;
+    void message_arrived(u16 id);
+    void check_poll();         // platform: a voice message's audio is in (the same one again after a restart)
+    bool envelope() const { return msg_ready && (s.msg_id & MSG_ID_MAX) && scene == SC_HOME && screen_on && !party; }
     bool kid_birthday() const;             // today is the child's birthday (Save::kid_bday, from the parent page)
     int kid_age() const;                   // how old the child turns this year (0 = unknown)                           // birthdays she has had (0 = unknown or none yet)
     int fest() const;                            // Fest bits for today (0 without a trusted calendar)
@@ -746,6 +760,7 @@ enum { WBTN_Y0 = 384, WBTN_Y1 = 440 };
 enum { ASK_BTN_Y0 = 296 };                        // a routine question: the big tick (left) and cross (right) below            // WiFi pages: two big buttons along the bottom
 enum { HOUSE_X0 = 272, HOUSE_Y1 = 88 };          // toy modes and the album: the whole top-right corner goes home
 enum { BOOK_X1 = 132, BOOK_Y1 = 56 };            // info screen: the album, top left
+enum { ENV_X0 = 282, ENV_Y0 = 98, ENV_X1 = 360, ENV_Y1 = 160 };   // home: the parents' voice message, top right
 enum { TARGET_HIT = 52 };                         // mini-game star hit box half-size (104 px = 8 mm)
 
 }  // namespace up

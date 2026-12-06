@@ -45,6 +45,9 @@ static volatile bool playing;
 static es8311_handle_t codec;
 static int level = -1;
 static OpusDecoder* dec;
+static SemaphoreHandle_t msg_mx;           // the voice message: held while it plays and while a new one is copied in
+static uint8_t* msg_pack;                  // PSRAM, AUDIO_MESSAGE_MAX
+static uint32_t msg_len;
 
 // The speaker amp needs a moment after PA_EN before it passes sound: without this lead-in of silence her
 // first syllable was lost (heard on the board). Paid once: the amp then stays on AMP_HOLD_MS after the last
@@ -238,6 +241,13 @@ static void audio_task(void*) {
             if (!clip && c.sfx == up::SFX_SONG_BAYRAM) Serial.println("song: no songs.bin clip 0, nothing to play");
             if (clip || c.sfx == up::SFX_SONG_BAYRAM) { song_on = false; continue; }   // Midsommar: the tune below
         }
+        if (c.sfx == up::SFX_MESSAGE) {    // the parents' voice message: that clip or nothing
+            if (msg_mx && xSemaphoreTake(msg_mx, 0) == pdTRUE) {
+                if (msg_len) say(msg_pack, msg_len, 0, 0);
+                xSemaphoreGive(msg_mx);
+            }
+            continue;
+        }
         if (c.sfx == up::SFX_SAY) {        // a letter's sound or a spelling word: that clip or nothing
             if (c.clip >= 0) say(letters_bin, (uint32_t)(letters_bin_end - letters_bin), 0, c.clip);
             continue;
@@ -354,6 +364,8 @@ bool audio_begin() {
     if (err != OPUS_OK) { dec = nullptr; Serial.println("opus decoder: no memory"); }
     rec = (uint8_t*)ps_malloc(44 + REC_SAMPLES * 2);
     cues = xQueueCreate(1, sizeof(Cue));
+    msg_pack = (uint8_t*)ps_malloc(AUDIO_MESSAGE_MAX);
+    msg_mx = xSemaphoreCreateMutex();
     // 16 KB: libopus keeps its big buffers on a heap scratch (NONTHREADSAFE_PSEUDOSTACK), not this stack
     xTaskCreatePinnedToCore(audio_task, "audio", 16384, NULL, 2, NULL, 0);
     return true;
@@ -373,6 +385,14 @@ void audio_mic(bool on) {
 }
 
 void audio_mic_gain(int g) { if (codec) es8311_microphone_gain_set(codec, (es8311_mic_gain_t)g); }   // bench
+
+bool audio_message(const uint8_t* pack, uint32_t len) {
+    if (!msg_pack || !msg_mx || len > AUDIO_MESSAGE_MAX || xSemaphoreTake(msg_mx, 0) != pdTRUE) return false;
+    memcpy(msg_pack, pack, len);
+    msg_len = len;
+    xSemaphoreGive(msg_mx);
+    return true;
+}
 
 void audio_level(int l) {                  // parent setting: 0 normal, 1 low, 2 off
     if (l == level || !codec) return;

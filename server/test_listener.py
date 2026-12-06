@@ -22,6 +22,7 @@ import http.client
 
 import listener as L
 import parent as P
+import voicebot as VB
 
 YES = ["evet", "Evet.", "Evet fırçaladım", "EVET!", "eveeet", "Evet, fırçaladım.", "hı hı", "Hı hı.", "Hıhı",
        "hı-hı", "Tamam", "tamamdır", "he", "Heee", "aynen", "Tabii ki", "elbette", "Fırçaladım", "fırçaladık",
@@ -371,6 +372,7 @@ class Server(unittest.TestCase):
         cls.token, cls.pin = cfg["token"], cfg["parent_pin"]
         os.environ["UNICORN_STATE"] = str(d / "state.json")
         os.environ["UNICORN_ANSWERS"] = str(d / "answers")   # never the Mac's real folder
+        os.environ["UNICORN_MESSAGES"] = str(d / "messages")
         L.Handler.log_message = lambda *a: None
         cls.srv = L.serve(L.load_config(), FakeWhisper(), 0)
         threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
@@ -408,6 +410,22 @@ class Server(unittest.TestCase):
         self.assertIn("HttpOnly", cookie)
         self.assertIn("SameSite=Strict", cookie)
         return cookie.split(";")[0]
+
+    def test_voice_message_endpoints(self):
+        self.assertEqual(self.call("/v1/message?id=5", token=False)[0], 401)
+        self.assertEqual(self.call("/v1/message?id=x")[0], 400)
+        self.assertEqual(self.call("/v1/message?id=5")[0], 404)
+        bot = L.Handler.bot
+        bot.background = False
+        bot.say = lambda *a, **k: None
+        bot.keep(b"UPO1-pack", 111, 9)
+        with L.Handler.store.lock:
+            mid = L.Handler.store.load()["voice"]["msg"]["id"]
+        st, res = self.call("/v1/status", json.dumps({"rev": 0, "settings": {}, "message": 0}).encode())
+        self.assertEqual((st, res.get("message")), (200, mid))
+        self.assertEqual(self.call(f"/v1/message?id={mid}"), (200, b"UPO1-pack"))
+        st, res = self.call("/v1/status", json.dumps({"rev": 0, "settings": {}, "message": mid}).encode())
+        self.assertNotIn("message", res)
 
     def test_parent_page(self):
         self.assertEqual(self.raw("GET", "/")[:2], (303, "/login"))
@@ -607,6 +625,160 @@ class LoveButton(unittest.TestCase):
         self.assertEqual(len(sent), 1)
         self.assertTrue(sent[0][0].endswith("/botTOKEN/sendMessage"))
         self.assertIn(b"message_thread_id=7", sent[0][1])
+
+
+class VoiceMessages(unittest.TestCase):
+    """server/voicebot.py with Telegram faked: pairing, a message to the toy, "Dinlendi" once."""
+    PARENT, OTHER, STRANGER = 111, 222, 999
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        d = Path(self.tmp.name)
+        self.store = P.Store(d / "state.json")
+        self.sent, self.calls, self.updates = [], [], []
+
+        def api(method, net_timeout=15, **f):
+            self.calls.append(method)
+            if method == "sendMessage":
+                self.sent.append((f["chat_id"], f["text"], f.get("reply_to_message_id")))
+                return {}
+            if method == "getFile":
+                return {"file_path": "voice/file_1.oga"}
+            if method == "getUpdates":
+                ups, self.updates = self.updates, []
+                return ups
+            raise AssertionError(method)
+        self.bot = VB.VoiceBot({"voice_bot": {"token": "T"}, "messages": d / "messages"}, self.store, api=api,
+                               fetch=lambda path: b"OGG:" + path.encode(), convert=lambda data: b"UPO1" + data)
+        self.bot.background = False
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def msg(self, uid, text=None, voice=None, chat_type="private", mid=5):
+        m = {"message_id": mid, "from": {"id": uid}, "chat": {"id": uid, "type": chat_type}}
+        if text is not None:
+            m["text"] = text
+        if voice is not None:
+            m["voice"] = voice
+        return m
+
+    def state(self):
+        return self.store.load()
+
+    def pair(self, uid):
+        self.bot.handle(self.msg(uid, self.bot.new_code()))
+
+    def test_pairing_takes_the_one_time_code_only(self):
+        self.bot.handle(self.msg(self.STRANGER, "merhaba"))
+        self.assertEqual(self.sent[-1][1], VB.T_ASK_CODE)
+        code = self.bot.new_code()
+        self.assertEqual(self.bot.code_shown()[0], code)
+        self.bot.handle(self.msg(self.STRANGER, "çüş"))         # not ASCII: refused, no crash
+        self.bot.handle(self.msg(self.STRANGER, "١٢٣٤٥٦"))       # digits, but not ASCII ones
+        self.bot.handle(self.msg(self.PARENT, code, chat_type="group"))   # groups: never
+        self.assertEqual(self.state().get("voice", {}).get("parents", []), [])
+        self.bot.handle(self.msg(self.PARENT, f" {code} "))
+        self.assertEqual(self.state()["voice"]["parents"], [self.PARENT])
+        self.assertEqual(self.sent[-1], (self.PARENT, VB.T_PAIRED, None))
+        self.assertEqual(self.bot.code_shown(), ("", 0))           # used up
+        self.bot.handle(self.msg(self.STRANGER, code))
+        self.assertEqual(self.state()["voice"]["parents"], [self.PARENT])
+        self.pair(self.OTHER)                                     # a second phone: the first one hears of it
+        self.assertEqual(self.state()["voice"]["parents"], [self.PARENT, self.OTHER])
+        self.assertIn((self.PARENT, VB.T_NEW_PHONE, None), self.sent)
+
+    def test_wrong_codes_close_pairing_for_everyone(self):
+        code = self.bot.new_code()
+        for i in range(50):                                       # /start and chatter are not tries
+            self.bot.handle(self.msg(1000 + i, "/start" if i % 2 else "selam"))
+        self.assertEqual(self.bot.code_shown()[0], code)
+        wrong = [f"{i:06d}" for i in range(VB.WRONG_MAX + 1) if f"{i:06d}" != code][:VB.WRONG_MAX]
+        for i, w in enumerate(wrong):
+            self.bot.handle(self.msg(2000 + i, w))
+        n = len(self.sent)
+        self.bot.handle(self.msg(self.STRANGER, "/start"))
+        self.assertEqual(len(self.sent), n)                       # locked: strangers get silence
+        self.bot.handle(self.msg(self.PARENT, code))
+        self.assertEqual(self.state().get("voice", {}).get("parents", []), [])
+
+    def test_a_voice_message_reaches_the_toy_and_her_listening_is_told_once(self):
+        self.bot.handle(self.msg(self.STRANGER, voice={"file_id": "f", "file_size": 10}))
+        self.assertNotIn("getFile", self.calls)                   # not paired: nothing fetched
+        self.pair(self.PARENT)
+        self.bot.handle(self.msg(self.PARENT, "selam"))
+        self.assertEqual(self.sent[-1][1], VB.T_VOICE_ONLY)
+        self.bot.handle(self.msg(self.PARENT, voice={"file_id": "f", "file_size": VB.MAX_FILE + 1}))
+        self.assertEqual(self.sent[-1][1], VB.T_TOO_BIG)
+        self.assertNotIn("getFile", self.calls)
+        self.bot.handle(self.msg(self.PARENT, voice={"file_id": "f", "file_size": 900}, mid=41))
+        self.assertEqual(self.sent[-1], (self.PARENT, VB.T_GOT, 41))
+        s = self.state()
+        mid = s["voice"]["msg"]["id"]
+        self.assertTrue(1 <= mid <= VB.MSG_ID_MAX)
+        self.assertEqual(self.bot.message(s, mid), b"UPO1OGG:voice/file_1.oga")
+        self.assertIsNone(self.bot.message(s, mid + 1))
+        self.assertEqual(self.bot.status(s, {"message": 0}), {"message": mid})   # offered
+        self.assertEqual(self.bot.status(s, {"message": mid}), {})               # she has it
+        n = len(self.sent)
+        self.assertEqual(self.bot.status(s, {"message": mid, "message_played": mid}), {})
+        self.assertEqual(self.sent[n:], [(self.PARENT, VB.T_HEARD, 41)])
+        self.bot.status(s, {"message": mid, "message_played": mid})
+        self.assertEqual(len(self.sent), n + 1)                   # once
+        self.assertEqual(s["voice"]["toy_played"], mid)           # a new id never starts out as heard
+        self.store.save(s)
+        self.assertEqual(self.bot.status(s, {"message": 0, "message_played": mid}), {"message": mid})   # a restart: again
+        s["toy"]["plugged"] = False                               # a newer one replaces it; on battery: said so
+        self.store.save(s)
+        self.bot.handle(self.msg(self.PARENT, voice={"file_id": "g"}, mid=42))
+        s2 = self.state()
+        self.assertNotEqual(s2["voice"]["msg"]["id"], mid)
+        self.assertEqual(self.sent[-1], (self.PARENT, VB.T_GOT + VB.T_BATTERY, 42))
+        self.assertFalse((Path(self.tmp.name) / "messages" / f"{mid}.bin").exists())
+        self.assertIsNone(self.bot.message(s2, mid))
+
+    def test_a_dropped_download_is_tried_once_more(self):
+        self.pair(self.PARENT)
+        drops = [OSError("blip")]
+        real = self.bot.fetch
+        self.bot.fetch = lambda path: (_ for _ in ()).throw(drops.pop()) if drops else real(path)
+        self.bot.retry_pause = 0
+        self.bot.handle(self.msg(self.PARENT, voice={"file_id": "f"}))
+        self.assertEqual(self.sent[-1][1], VB.T_GOT)
+
+    def test_a_message_that_does_not_convert_is_reported(self):
+        self.pair(self.PARENT)
+        self.bot.convert = lambda data: (_ for _ in ()).throw(ValueError("bad"))
+        self.bot.handle(self.msg(self.PARENT, voice={"file_id": "f"}))
+        self.assertEqual(self.sent[-1][1], VB.T_FAILED)
+        self.assertNotIn("msg", self.state().get("voice", {}))
+
+    def test_updates_are_handled_once_even_when_one_fails(self):
+        self.updates = [{"update_id": 7, "message": "not a dict"}, {"update_id": 8, "message": self.msg(self.STRANGER, "x")}]
+        real, self.bot.handle = self.bot.handle, lambda m: (_ for _ in ()).throw(KeyError()) if m == "not a dict" else real(m)
+        self.bot.poll_once(timeout=0)
+        self.assertEqual(self.state()["voice"]["offset"], 9)
+        self.assertEqual(self.sent[-1][1], VB.T_ASK_CODE)
+
+    def test_no_child_name_in_what_the_bot_says(self):
+        for k, v in vars(VB).items():
+            if k.startswith("T_"):
+                self.assertNotIn("{", v, k)                       # nothing filled in from the config
+
+    @unittest.skipUnless(__import__("shutil").which("ffmpeg"), "ffmpeg")
+    def test_a_voice_note_becomes_a_pack_the_toy_reads(self):
+        import subprocess
+        ogg = subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "sine=f=440:d=2:sample_rate=48000",
+                              "-c:a", "libopus", "-f", "ogg", "pipe:1"], capture_output=True, check=True).stdout
+        pack = VB.to_pack(ogg)
+        self.assertEqual(pack[:4], b"UPO1")
+        n, per = struct.unpack_from("<HH", pack, 4)
+        self.assertEqual((n, per), (1, 1))
+        off, size = struct.unpack_from("<II", pack, 8)
+        samples = VB.voice.ogg_samples(pack[off:off + size])
+        self.assertTrue(1.5 * 16000 < samples < 2.5 * 16000, samples)
+        with self.assertRaises(ValueError):
+            VB.to_pack(b"not ogg at all")
 
 
 if __name__ == "__main__":
