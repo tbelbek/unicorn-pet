@@ -250,6 +250,10 @@ enum {
 // Persisted blob. Saved after every action and every AUTOSAVE_MS; the PWR key on this
 // board is a hardware power cut, so there is no "save on shutdown". Cosmetic state
 // (position, particles, mini-game) is deliberately not saved.
+// home: what the parents sent, a column top right (the shown ones from the top, in Mail order)
+enum Mail { MAIL_VOICE, MAIL_HEARTS, MAIL_PHOTO, MAIL_COUNT };
+enum { MAIL_X0 = 282, MAIL_X1 = 360, MAIL_Y0 = 98, MAIL_H = 66, HEART_RAIN_MAX = 60 };
+enum { PHOTO_MS = 30000, PHOTO_ID_MAX = 0x7FFF };   // a photo from the parents: open on the whole screen this long
 enum { MSG_ID_MAX = 0x7FFF, MSG_PLAYED = 0x8000 };   // Save::msg_id
 struct Save {
     u8 version, character, hatched, muted;
@@ -320,7 +324,7 @@ inline int q_activity(int q) {             // the suggestion questions, in Activ
 // The core asks (F_LISTEN, listen_req) and the platform listens, then reports with listen_result(). Answers
 // as stored in Save::r_ans (3 bits); ANS_NO_LISTENER means "nobody to ask": the big tick and cross buttons.
 enum ListenReq { LREQ_NONE, LREQ_LISTEN, LREQ_CANCEL };
-enum ListenKind { LK_YESNO, LK_OPEN,       // after her question: until 0.8 s of silence, at most 6 s
+enum ListenKind { LK_YESNO, LK_OPEN,       // after her question: until 1.2 s of silence, at most 7.5 s
                   LK_LEVEL,                // TV test: about 1 s of ambient level, measured on the toy only
                   LK_TV };                 // TV test: a 5 s sample for the listener (/v1/tv-sample)
 enum Answer { ANS_NONE, ANS_YES, ANS_NO, ANS_UNCLEAR, ANS_SILENT, ANS_SAID, ANS_TAP_YES, ANS_TAP_NO,
@@ -435,6 +439,13 @@ struct Game {
     u16 book;                             // the album book being looked at
     u8 party, party_arg;                  // a celebration on the home screen right now (Party)
     u8 msg_ready;                         // the board holds Save::msg_id's audio (it is lost at a power cut)
+    u16 hearts_id, hearts_n;              // hearts the parents sent (from the listener; 0 = none), how many
+    u8 hearts_seen;                       // she opened them (the listener then forgets them)
+    u16 heart_rain;                       // hearts still to rise over the screen after she opened them
+    const u16* photo;                     // the parents' photo, SCREEN_W x SCREEN_H RGB565 (the platform's; null: none)
+    u16 photo_id;                         // its id from the listener (RAM only: fetched again after a restart)
+    u8 photo_seen, photo_open;            // she opened it; it fills the screen now (home only)
+    u32 photo_at;                         // stamp() when it was opened
     u8 polling, poll_fails, poll_lit;     // a battery sync is under way (Link); tries in a row that did not sync;
                                           // screen_on at the last check_poll (its lighting up)
     u32 poll_at;                          // stamp() of the last battery sync try (0: none yet)
@@ -557,7 +568,12 @@ struct Game {
     int years() const;
     void message_arrived(u16 id);
     void check_poll();         // platform: a voice message's audio is in (the same one again after a restart)
-    bool envelope() const { return msg_ready && (s.msg_id & MSG_ID_MAX) && scene == SC_HOME && screen_on && !party; }
+    void hearts_arrived(u16 id, u16 n);   // platform: hearts from the parents (the same id again: nothing new)
+    void photo_arrived(u16 id, const u16* px);   // platform: a new photo is in px (it stays valid until the next one)
+    bool mail(int m) const;               // that mail shows on the home screen now
+    int mail_row(int m) const;            // its row in the column, -1 if not shown
+    int mail_at(int x, int y) const;      // the mail under a touch, -1 none
+    bool envelope() const { return mail(MAIL_VOICE); }
     bool kid_birthday() const;             // today is the child's birthday (Save::kid_bday, from the parent page)
     int kid_age() const;                   // how old the child turns this year (0 = unknown)                           // birthdays she has had (0 = unknown or none yet)
     int fest() const;                            // Fest bits for today (0 without a trusted calendar)
@@ -760,7 +776,6 @@ enum { WBTN_Y0 = 384, WBTN_Y1 = 440 };
 enum { ASK_BTN_Y0 = 296 };                        // a routine question: the big tick (left) and cross (right) below            // WiFi pages: two big buttons along the bottom
 enum { HOUSE_X0 = 272, HOUSE_Y1 = 88 };          // toy modes and the album: the whole top-right corner goes home
 enum { BOOK_X1 = 132, BOOK_Y1 = 56 };            // info screen: the album, top left
-enum { ENV_X0 = 282, ENV_Y0 = 98, ENV_X1 = 360, ENV_Y1 = 160 };   // home: the parents' voice message, top right
 enum { TARGET_HIT = 52 };                         // mini-game star hit box half-size (104 px = 8 mm)
 
 }  // namespace up

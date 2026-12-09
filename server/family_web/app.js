@@ -1,0 +1,157 @@
+// The family page: pair once, then voice / hearts / photo for the toy. No libraries, no inline script (CSP).
+"use strict";
+const $ = (id) => document.getElementById(id);
+const W = 368, H = 448, REC_MAX_MS = 30000;
+
+function flash(text) {
+  const f = $("flash");
+  f.textContent = text;
+  f.classList.add("show");
+  clearTimeout(flash.t);
+  flash.t = setTimeout(() => f.classList.remove("show"), 2600);
+}
+
+async function call(method, path, body, type) {
+  let r;
+  try {
+    r = await fetch(path, { method, body, credentials: "same-origin",
+                            headers: type ? { "Content-Type": type } : {} });
+  } catch (e) {
+    throw new Error("Bağlantı yok. Biraz sonra tekrar deneyin.");
+  }
+  if (r.status === 401 && path !== "/api/pair") { show(false); throw new Error("Önce eşleştirin."); }
+  if (r.status === 429) throw new Error("Çok hızlı! Biraz bekleyin.");
+  if (r.status === 502 || r.status === 503 || r.status === 530) throw new Error("Ev bilgisayarı şu an kapalı.");
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error === "code" ? "Kod yanlış ya da süresi geçmiş." : "Olmadı (" + r.status + ").");
+  return j;
+}
+const post = (path, obj) => call("POST", path, JSON.stringify(obj), "application/json");
+
+function show(paired) {
+  $("pair").hidden = paired;
+  $("app").hidden = !paired;
+}
+
+function ago(t) {
+  if (!t) return "hiç";
+  const m = Math.round((Date.now() / 1000 - t) / 60);
+  return m < 1 ? "az önce" : m < 60 ? m + " dk önce" : m < 1440 ? Math.round(m / 60) + " saat önce"
+                                                              : Math.round(m / 1440) + " gün önce";
+}
+
+async function refresh() {
+  let s;
+  try { s = await call("GET", "/api/state"); } catch (e) { return; }
+  show(true);
+  $("me").textContent = s.label;
+  $("msg").textContent = s.message === "dinlendi" ? "Son mesaj dinlendi ✓"
+                       : s.message === "bekliyor" ? "Son mesaj dinlenmeyi bekliyor…" : "";
+  $("hearts").textContent = s.hearts ? s.hearts + " kalp açılmayı bekliyor"
+                          : s.hearts_opened ? "Kalpler açıldı ✓ (" + ago(s.hearts_opened) + ")" : "";
+  $("photostate").textContent = s.photo === "görüldü" ? "Son fotoğraf görüldü ✓"
+                              : s.photo === "bekliyor" ? "Son fotoğraf görülmeyi bekliyor…" : "";
+  const t = s.toy || {};
+  $("toy").textContent = "Oyuncak en son " + ago(t.last_seen) + " göründü" +
+    (t.plugged === false ? " · pilde: ekranı açılınca alır" : t.plugged ? " · şarjda" : "");
+}
+
+// -- pairing
+$("pairform").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  try {
+    await post("/api/pair", { code: $("code").value.trim(), label: $("label").value.trim() });
+    flash("Eşleşti 🦄");
+    refresh();
+  } catch (err) { flash(err.message); }
+});
+$("forget").addEventListener("click", async (e) => {
+  e.preventDefault();
+  if (!confirm("Bu telefon çıkarılsın mı? Yeniden kod gerekir.")) return;
+  try { await post("/api/forget", {}); show(false); } catch (err) { flash(err.message); }
+});
+
+// -- voice: tap to start, tap to stop (iOS asks for the microphone on the first tap)
+const TYPES = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus", "audio/ogg"];
+let rec = null, stopT = 0;
+$("rec").textContent = "Kaydetmek için dokun";
+$("rec").addEventListener("click", async () => {
+  if (rec) return rec.stop();
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+  catch (e) { return flash("Mikrofon izni gerekiyor."); }
+  const type = TYPES.find((t) => window.MediaRecorder && MediaRecorder.isTypeSupported(t));
+  if (!type) { stream.getTracks().forEach((t) => t.stop()); return flash("Bu tarayıcı ses kaydedemiyor."); }
+  const parts = [];
+  rec = new MediaRecorder(stream, { mimeType: type });
+  rec.ondataavailable = (e) => e.data.size && parts.push(e.data);
+  rec.onstop = async () => {
+    clearTimeout(stopT);
+    stream.getTracks().forEach((t) => t.stop());
+    rec = null;
+    $("rec").classList.remove("on");
+    $("rec").textContent = "Gönderiliyor…";
+    $("rec").disabled = true;
+    try {
+      await call("POST", "/api/voice", new Blob(parts, { type }), type.split(";")[0]);
+      flash("Mesaj gönderildi 💌");
+      refresh();
+    } catch (err) { flash(err.message); }
+    $("rec").disabled = false;
+    $("rec").textContent = "Kaydetmek için dokun";
+  };
+  rec.start();
+  $("rec").classList.add("on");
+  $("rec").textContent = "Kaydediyor… bitirmek için dokun";
+  stopT = setTimeout(() => rec && rec.stop(), REC_MAX_MS);
+});
+
+// -- hearts: taps add up, sent together a moment after the last one
+let pending = 0, heartT = 0;
+$("heart").addEventListener("click", () => {
+  pending++;
+  $("hearts").textContent = "+" + pending + " ❤️";
+  clearTimeout(heartT);
+  heartT = setTimeout(sendHearts, 900);
+});
+async function sendHearts() {
+  while (pending > 0) {
+    const n = Math.min(pending, 50);
+    pending -= n;
+    try { await post("/api/heart", { n }); } catch (err) { pending = 0; return flash(err.message); }
+  }
+  flash("Kalpler gönderildi ❤️");
+  refresh();
+}
+
+// -- photo: cropped to the toy's screen here, so a few hundred KB go up, not the camera's 5 MB
+$("photo").addEventListener("change", async () => {
+  const file = $("photo").files[0];
+  if (!file) return;
+  let img;
+  try { img = await createImageBitmap(file, { imageOrientation: "from-image" }); }
+  catch (e) { return flash("Bu fotoğraf açılamadı."); }
+  const c = $("preview"), g = c.getContext("2d");
+  const k = Math.max(W / img.width, H / img.height);
+  const w = img.width * k, h = img.height * k;
+  g.fillStyle = "#000";
+  g.fillRect(0, 0, W, H);
+  g.drawImage(img, (W - w) / 2, (H - h) / 2, w, h);
+  c.hidden = false;
+  $("sendphoto").hidden = false;
+});
+$("sendphoto").addEventListener("click", async () => {
+  const blob = await new Promise((ok) => $("preview").toBlob(ok, "image/jpeg", 0.88));
+  $("sendphoto").disabled = true;
+  try {
+    await call("POST", "/api/photo", blob, "image/jpeg");
+    flash("Fotoğraf gönderildi 🖼️");
+    $("preview").hidden = $("sendphoto").hidden = true;
+    $("photo").value = "";
+    refresh();
+  } catch (err) { flash(err.message); }
+  $("sendphoto").disabled = false;
+});
+
+refresh().then(() => { if ($("app").hidden) show(false); });
+setInterval(() => document.visibilityState === "visible" && !$("app").hidden && refresh(), 15000);

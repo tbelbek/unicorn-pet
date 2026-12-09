@@ -13,6 +13,7 @@ import json
 import secrets
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.parse
@@ -39,17 +40,31 @@ T_FAILED = "Mesaj işlenemedi, lütfen tekrar deneyin."
 T_GOT = "Aldım, oyuncağa iletiyorum."
 T_BATTERY = " Oyuncak şu an pilde: ekranı açılınca gelir."
 T_HEARD = "Dinlendi ✓"
+T_HEARTS_SENT = "❤️ {n} kalp gönderildi."
+T_HEARTS_SEEN = "❤️ Kalpleriniz açıldı."
+T_CODE = "Eşleştirme kodu: {code} (10 dakika geçerli, tek kullanımlık). Aile sayfasına ya da başka bir telefonda bu bota girin."
+HEARTS_MAX = 999            # waiting at once; more are not counted
 
 
 def log(text):
     print(f"voicebot: {text}", file=sys.stderr, flush=True)
 
 
-def to_pack(data, timeout=30):
-    """A Telegram voice note (Ogg Opus) -> one-clip UPO1 pack: 16 kHz mono, loudness evened out, at most MAX_S."""
-    r = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "ogg", "-i", "pipe:0", "-t", str(MAX_S),
-                        "-ac", "1", "-ar", str(voice.RATE), "-af", "loudnorm=I=-16:TP=-1.5", *voice.OPUS, "pipe:1"],
-                       input=data, capture_output=True, timeout=timeout)
+DEMUXERS = {"ogg": "ogg", "matroska": "matroska", "mov": "mov"}   # the only containers ffmpeg is asked to read
+
+
+def to_pack(data, fmt="ogg", timeout=30):
+    """A voice note -> one-clip UPO1 pack: 16 kHz mono, loudness evened out, at most MAX_S. fmt: a DEMUXERS key
+    (Telegram: ogg; browsers: matroska for webm, mov for Safari's mp4, read from a file: its index may be at the end)."""
+    args = ["-t", str(MAX_S), "-ac", "1", "-ar", str(voice.RATE), "-af", "loudnorm=I=-16:TP=-1.5", *voice.OPUS, "pipe:1"]
+    head = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", DEMUXERS[fmt]]
+    if fmt == "mov":
+        with tempfile.NamedTemporaryFile(suffix=".mp4") as f:
+            f.write(data)
+            f.flush()
+            r = subprocess.run([*head, "-i", f.name, *args], capture_output=True, timeout=timeout)
+    else:
+        r = subprocess.run([*head, "-i", "pipe:0", *args], input=data, capture_output=True, timeout=timeout)
     if r.returncode or not r.stdout:
         raise ValueError("ffmpeg could not read it")
     try:
@@ -128,11 +143,17 @@ class VoiceBot:
         with self.lock:
             if self.locked(now):
                 return False
-            if self.code and now < self.code_until and secrets.compare_digest(text.encode(), self.code.encode()):
+            if not self.code or now >= self.code_until:
+                return False               # no code on show: nothing to guess, nothing counted (no lock-out by strangers)
+            if secrets.compare_digest(text.encode(), self.code.encode()):
                 self.code, self.code_until = "", 0
                 return True
             self.wrong.append(now)
             return False
+
+    def try_code(self, text):
+        """The family page's pairing: the same one-time code as the bot's."""
+        return self._try_code(text.strip())
 
     def locked(self, now=None):
         """Too many wrong codes this hour: no code is checked and strangers get no answer (self.lock held)."""
@@ -195,7 +216,13 @@ class VoiceBot:
                 if not quiet:              # a flood of strangers gets silence, not a thread each
                     self.say(chat, T_ASK_CODE)
             return
+        if (m.get("text") or "").strip() in ("/kod", "/code"):
+            return self.say(chat, T_CODE.format(code=self.new_code()))
         v = m.get("voice")
+        hearts = min(sum((m.get("text") or "").count(h) for h in ("❤", "♥", "💖", "💗", "💕")), 50)
+        if hearts:                         # hearts as text: they fly to the toy too
+            n = self.add_hearts(hearts, chat=chat)
+            return self.say(chat, T_HEARTS_SENT.format(n=n))
         if not isinstance(v, dict) or not v.get("file_id"):
             return self.say(chat, T_VOICE_ONLY)
         if type(v.get("file_size")) is int and v["file_size"] > MAX_FILE:
@@ -235,7 +262,25 @@ class VoiceBot:
         if old.get("id"):
             (self.dir / f"{old['id']}.bin").unlink(missing_ok=True)
         log(f"message {mid_new}: {len(pack)} bytes")
-        self.say(chat, T_GOT + (T_BATTERY if plugged is False else ""), mid)
+        if chat is not None:               # (from the family page: it shows the state itself)
+            self.say(chat, T_GOT + (T_BATTERY if plugged is False else ""), mid)
+        return mid_new
+
+    def add_hearts(self, n, chat=None):
+        """n more hearts for the toy (a new id, so the toy takes the bigger count). -> how many wait now."""
+        with self.store.lock:
+            state = self.store.load()
+            v = state.setdefault("voice", {})
+            h = v.get("hearts") or {"n": 0, "chats": []}
+            taken = {h.get("id"), v.get("toy_hearts")}
+            h["id"] = next(i for i in iter(lambda: secrets.randbelow(0xFFFF) + 1, None) if i not in taken)
+            h["n"] = min(h["n"] + n, HEARTS_MAX)
+            if chat is not None and chat not in h["chats"]:
+                h["chats"].append(chat)
+            v["hearts"] = h
+            self.store.save(state)
+        log(f"hearts: {h['n']} waiting")
+        return h["n"]
 
     # -- the toy
     def status(self, state, body):
@@ -244,16 +289,32 @@ class VoiceBot:
         have = body.get("message")
         if type(have) is int and 0 <= have <= MSG_ID_MAX:
             v["toy_has"] = have
+        extra = self._hearts(v, body)
         played = body.get("message_played")
         if type(played) is int:            # (not True, which == 1)
             v["toy_played"] = played
         msg = v.get("msg")
         if not msg:
-            return {}
+            return extra
         if type(played) is int and played == msg["id"] and not msg.get("replied"):
             msg["replied"] = True
-            self.say(msg["chat"], T_HEARD, msg.get("reply_to"))
-        return {"message": msg["id"]} if have != msg["id"] else {}
+            if msg.get("chat") is not None:   # (a voice note from the family page has no chat)
+                self.say(msg["chat"], T_HEARD, msg.get("reply_to"))
+        if have != msg["id"]:
+            extra["message"] = msg["id"]
+        return extra
+
+    def _hearts(self, v, body):
+        have, seen = body.get("hearts"), body.get("hearts_seen")
+        if type(have) is int:
+            v["toy_hearts"] = have
+        h = v.get("hearts")
+        if h and type(seen) is int and seen == h["id"]:   # opened: forgotten (newer ones have a newer id)
+            for c in h.get("chats", []):
+                self.say(c, T_HEARTS_SEEN)
+            v["hearts"] = h = None
+            v["hearts_opened"] = int(time.time())
+        return {"hearts": {"id": h["id"], "n": h["n"]}} if h and have != h["id"] else {}
 
     def message(self, state, mid):
         """GET /v1/message?id=: the pack, or None (gone: a newer one replaced it)."""

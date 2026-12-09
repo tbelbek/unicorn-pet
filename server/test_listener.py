@@ -23,6 +23,8 @@ import http.client
 import listener as L
 import parent as P
 import voicebot as VB
+import family as F
+import family_front as FF
 
 YES = ["evet", "Evet.", "Evet fırçaladım", "EVET!", "eveeet", "Evet, fırçaladım.", "hı hı", "Hı hı.", "Hıhı",
        "hı-hı", "Tamam", "tamamdır", "he", "Heee", "aynen", "Tabii ki", "elbette", "Fırçaladım", "fırçaladık",
@@ -746,6 +748,30 @@ class VoiceMessages(unittest.TestCase):
         self.bot.handle(self.msg(self.PARENT, voice={"file_id": "f"}))
         self.assertEqual(self.sent[-1][1], VB.T_GOT)
 
+    def test_hearts_reach_the_toy_and_are_forgotten_once_opened(self):
+        self.bot.handle(self.msg(self.STRANGER, "❤️❤️"))
+        self.assertNotIn("hearts", self.state().get("voice", {}))   # strangers: no hearts
+        self.pair(self.PARENT)
+        self.bot.handle(self.msg(self.PARENT, "❤️❤️❤️ seni seviyoruz"))
+        self.assertEqual(self.sent[-1][1], VB.T_HEARTS_SENT.format(n=3))
+        s = self.state()
+        h = s["voice"]["hearts"]
+        self.assertEqual(self.bot.status(s, {"hearts": 0}), {"hearts": {"id": h["id"], "n": 3}})
+        self.assertEqual(self.bot.status(s, {"hearts": h["id"]}), {})       # she has them
+        self.store.save(s)
+        self.bot.add_hearts(2)                                            # more before she opened them
+        s = self.state()
+        h2 = s["voice"]["hearts"]
+        self.assertNotEqual(h2["id"], h["id"]); self.assertEqual(h2["n"], 5)
+        self.assertEqual(self.bot.status(s, {"hearts": h["id"], "hearts_seen": h["id"]}),   # an old opening:
+                         {"hearts": {"id": h2["id"], "n": 5}})                              # the new ones stay
+        n = len(self.sent)
+        self.assertEqual(self.bot.status(s, {"hearts": h2["id"], "hearts_seen": h2["id"]}), {})
+        self.assertIsNone(s["voice"]["hearts"])
+        self.assertEqual(self.sent[n:], [(self.PARENT, VB.T_HEARTS_SEEN, None)])
+        self.assertEqual(self.bot.status(s, {"hearts": h2["id"], "hearts_seen": h2["id"]}), {})
+        self.assertEqual(len(self.sent), n + 1)
+
     def test_a_message_that_does_not_convert_is_reported(self):
         self.pair(self.PARENT)
         self.bot.convert = lambda data: (_ for _ in ()).throw(ValueError("bad"))
@@ -763,7 +789,7 @@ class VoiceMessages(unittest.TestCase):
     def test_no_child_name_in_what_the_bot_says(self):
         for k, v in vars(VB).items():
             if k.startswith("T_"):
-                self.assertNotIn("{", v, k)                       # nothing filled in from the config
+                self.assertNotIn("{", v.replace("{n}", "").replace("{code}", ""), k)   # nothing filled in from the config (a count is fine)
 
     @unittest.skipUnless(__import__("shutil").which("ffmpeg"), "ffmpeg")
     def test_a_voice_note_becomes_a_pack_the_toy_reads(self):
@@ -780,6 +806,195 @@ class VoiceMessages(unittest.TestCase):
         with self.assertRaises(ValueError):
             VB.to_pack(b"not ogg at all")
 
+
+class FamilyPage(unittest.TestCase):
+    """The family page end to end over real HTTP: the front (family_front.py, the home server's) in front of the
+    listener's /family/* (family.py): pairing with the one-time code, nothing without the cookie, the photo."""
+    HOST, KEY = "fam.example", "k" * 43
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        d = Path(self.tmp.name)
+        self.store = P.Store(d / "state.json")
+        st = self.store.load()
+        st.setdefault("voice", {})["parents"] = [111]
+        self.store.save(st)
+        self.sent = []
+
+        def api(method, net_timeout=15, **f):
+            self.sent.append((f["chat_id"], f["text"]))
+            return {}
+        cfg = {"voice_bot": {"token": "T"}, "messages": d / "messages", "family": {"key": self.KEY}, "token": "toy"}
+        self.bot = VB.VoiceBot(cfg, self.store, api=api)
+        self.bot.background = False
+        H = type("H", (L.Handler,), {"cfg": cfg, "store": self.store, "bot": self.bot,
+                                     "fam": F.Family(cfg, self.store, self.bot), "log_message": lambda *a: None})
+        self.mac = L.Server(("127.0.0.1", 0), H)
+        self.mac_url = f"http://127.0.0.1:{self.mac.server_address[1]}"
+        self.srv = FF.serve({"host": self.HOST, "mac": self.mac_url, "key": self.KEY}, port=0)
+        for s in (self.mac, self.srv):
+            threading.Thread(target=s.serve_forever, daemon=True).start()
+        self.orig_pack = F.voicebot.to_pack
+
+    def tearDown(self):
+        F.voicebot.to_pack = self.orig_pack
+        for s in (self.srv, self.mac):
+            s.shutdown()
+            s.server_close()
+        self.tmp.cleanup()
+
+    def req(self, method, path, body=None, ctype="application/json", cookie=None, origin=True, port=None, **more):
+        c = http.client.HTTPConnection("127.0.0.1", port or self.srv.server_address[1], timeout=20)
+        h = {"Content-Type": ctype} if body is not None else {}
+        if origin:
+            h["Origin"] = "https://" + self.HOST
+        if cookie:
+            h["Cookie"] = cookie
+        h.update({k.replace("_", "-"): v for k, v in more.items()})
+        if isinstance(body, (dict, list)):
+            body = json.dumps(body).encode()
+        c.request(method, path, body=body, headers=h)
+        r = c.getresponse()
+        data = r.read()
+        c.close()
+        return r.status, r.getheader("Set-Cookie"), data
+
+    def paired(self, label="Anne"):
+        st, ck, _ = self.req("POST", "/api/pair", {"code": self.bot.new_code(), "label": label})
+        self.assertEqual(st, 200)
+        for part in ("Secure", "HttpOnly", "SameSite=Strict", "Path=/"):
+            self.assertIn(part, ck)
+        return ck.split(";")[0]
+
+    def test_static_pages_carry_the_security_headers(self):
+        c = http.client.HTTPConnection("127.0.0.1", self.srv.server_address[1], timeout=10)
+        for path in ("/", "/app.js", "/app.css", "/icon.svg"):
+            c.request("GET", path)
+            r = c.getresponse()
+            r.read()
+            self.assertEqual(r.status, 200, path)
+            self.assertIn("default-src 'self'", r.getheader("Content-Security-Policy"))
+            self.assertEqual(r.getheader("X-Content-Type-Options"), "nosniff")
+        for path in ("/v1/status", "/v1/message?id=1", "/family/state", "/settings", "/../family.py", "/login"):
+            c.request("GET", path)         # nothing of the listener is reachable through the front
+            r = c.getresponse()
+            r.read()
+            self.assertEqual(r.status, 404, path)
+        c.close()
+
+    def test_the_macs_side_wants_the_key(self):
+        mac = self.mac.server_address[1]
+        self.assertEqual(self.req("GET", "/family/state", port=mac)[0], 404)
+        self.assertEqual(self.req("GET", "/family/state", port=mac, X_Family_Key="wrong")[0], 404)
+        self.assertEqual(self.req("POST", "/family/pair", {"code": self.bot.new_code()}, port=mac)[0], 404)
+        self.assertEqual(self.req("GET", "/family/state", port=mac, X_Family_Key=self.KEY)[0], 401)   # no phone
+        self.assertEqual(self.req("POST", "/family/nope", {}, port=mac, X_Family_Key=self.KEY)[0], 404)
+
+    def test_pairing_and_the_cookie(self):
+        self.assertEqual(self.req("GET", "/api/state")[0], 401)
+        self.assertEqual(self.req("POST", "/api/heart", {"n": 1})[0], 401)
+        self.assertEqual(self.req("POST", "/api/pair", {"code": "123456", "label": "x"})[0], 401)   # no code shown
+        code = self.bot.new_code()
+        wrong = f"{(int(code) + 1) % 10**6:06d}"
+        self.assertEqual(self.req("POST", "/api/pair", {"code": wrong, "label": "x"})[0], 401)
+        self.assertEqual(self.req("POST", "/api/pair", {"code": code, "label": "x"}, origin=False)[0], 403)
+        st, ck, _ = self.req("POST", "/api/pair", {"code": code, "label": "Anne <b>"})
+        self.assertEqual(st, 200)
+        cookie = ck.split(";")[0]
+        self.assertTrue(cookie.startswith("__Host-dev="))
+        self.assertEqual(self.req("POST", "/api/pair", {"code": code, "label": "y"})[0], 401)   # used up
+        devs = self.store.load()["family"]["devices"]
+        self.assertEqual([d["label"] for d in devs], ["Anne b"])
+        self.assertNotIn(cookie.split("=", 1)[1], json.dumps(devs))       # only its hash is kept
+        self.assertIn((111, F.T_NEW_WEB.format(label="Anne b")), self.sent)
+        st, _, body = self.req("GET", "/api/state", cookie=cookie)
+        self.assertEqual((st, json.loads(body)["label"]), (200, "Anne b"))
+        self.assertEqual(self.req("GET", "/api/state", cookie="__Host-dev=forged")[0], 401)
+        st, ck, _ = self.req("POST", "/api/forget", b"", cookie=cookie)
+        self.assertEqual(st, 200)
+        self.assertIn("Max-Age=0", ck)
+        self.assertEqual(self.req("GET", "/api/state", cookie=cookie)[0], 401)
+
+    def test_hearts_voice_and_refusals(self):
+        ck = self.paired()
+        self.assertEqual(self.req("POST", "/api/heart", {"n": 3}, cookie=ck, origin=False)[0], 403)
+        self.assertEqual(self.req("POST", "/api/heart", {"n": 0}, cookie=ck)[0], 400)
+        self.assertEqual(self.req("POST", "/api/heart", {"n": 51}, cookie=ck)[0], 400)
+        st, _, body = self.req("POST", "/api/heart", {"n": 3}, cookie=ck)
+        self.assertEqual((st, json.loads(body)["hearts"]), (200, 3))
+        self.assertEqual(self.store.load()["voice"]["hearts"]["n"], 3)
+        self.assertEqual(self.req("POST", "/api/voice", b"x", ctype="text/plain", cookie=ck)[0], 415)
+        got = []
+        F.voicebot.to_pack = lambda data, fmt: got.append((data, fmt)) or b"UPO1pack"
+        st, _, body = self.req("POST", "/api/voice", b"WEBM", ctype="audio/webm;codecs=opus", cookie=ck)
+        self.assertEqual(st, 200)
+        self.assertEqual(got, [(b"WEBM", "matroska")])
+        mid = json.loads(body)["id"]
+        self.assertEqual(self.store.load()["voice"]["msg"]["chat"], None)
+        self.assertEqual(json.loads(self.req("GET", "/api/state", cookie=ck)[2])["message"], "bekliyor")
+        F.voicebot.to_pack = lambda data, fmt: (_ for _ in ()).throw(ValueError("bad"))
+        self.assertEqual(self.req("POST", "/api/voice", b"junk", ctype="audio/mp4", cookie=ck)[0], 422)
+        self.assertEqual(self.store.load()["voice"]["msg"]["id"], mid)
+
+    def test_chunked_bodies_as_a_tunnel_may_send_them(self):
+        ck = self.paired()
+        c = http.client.HTTPConnection("127.0.0.1", self.srv.server_address[1], timeout=10)
+        c.request("POST", "/api/heart", body=iter([b'{"n":', b' 2}']), encode_chunked=True,
+                  headers={"Origin": "https://" + self.HOST, "Cookie": ck, "Content-Type": "application/json",
+                           "Transfer-Encoding": "chunked"})
+        r = c.getresponse()
+        self.assertEqual((r.status, json.loads(r.read())["hearts"]), (200, 2))
+        c.close()
+
+    def test_too_big_bodies_are_refused_unread(self):
+        ck = self.paired()
+        for cookie, want in ((None, 401), ("__Host-dev=forged", 401), (ck, 413)):
+            c = http.client.HTTPConnection("127.0.0.1", self.srv.server_address[1], timeout=10)
+            c.putrequest("POST", "/api/voice")
+            for k, v in (("Origin", "https://" + self.HOST), ("Content-Type", "audio/webm"),
+                         ("Content-Length", str(FF.VOICE_MAX + 1))) + ((("Cookie", cookie),) if cookie else ()):
+                c.putheader(k, v)
+            c.endheaders()
+            self.assertEqual(c.getresponse().status, want)
+            c.close()
+
+    def test_rate_limit(self):
+        ck = self.paired()
+        codes = [self.req("POST", "/api/heart", {"n": 1}, cookie=ck)[0] for _ in range(FF.RATE_N + 1)]
+        self.assertEqual(codes[-1], 429)
+        self.assertEqual(codes.count(200), FF.RATE_N)
+
+    def test_the_mac_asleep(self):
+        ck = self.paired()
+        FF.Handler.front.mac = "http://127.0.0.1:9"   # nothing listens there
+        st, _, body = self.req("POST", "/api/heart", {"n": 1}, cookie=ck)
+        self.assertEqual((st, json.loads(body)["error"]), (503, "mac"))
+
+    def test_photo_to_the_toy(self):
+        import subprocess
+        def jpeg(size):
+            return subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i",
+                                   f"testsrc=size={size}", "-frames:v", "1", "-f", "mjpeg", "pipe:1"],
+                                  capture_output=True, check=True).stdout
+        ck = self.paired()
+        self.assertEqual(self.req("POST", "/api/photo", b"\x89PNG", ctype="image/jpeg", cookie=ck)[0], 422)
+        self.assertEqual(self.req("POST", "/api/photo", jpeg("2000x1200"), ctype="image/jpeg", cookie=ck)[0], 422)   # too many pixels
+        st, _, body = self.req("POST", "/api/photo", jpeg("640x480"), ctype="image/jpeg", cookie=ck)
+        self.assertEqual(st, 200)
+        pid = json.loads(body)["id"]
+        state = self.store.load()
+        self.assertEqual(F.photo_status(state, {"photo": 0, "photo_seen": 0}), {"photo": pid})
+        raw = F.photo_file(state, pid, Path(self.tmp.name) / "messages")
+        self.assertEqual(len(raw), F.PHOTO_BYTES)
+        self.assertIsNone(F.photo_file(state, pid + 1, Path(self.tmp.name) / "messages"))
+        self.assertEqual(F.photo_status(state, {"photo": pid, "photo_seen": 0}), {})   # it holds it: not again
+        F.photo_status(state, {"photo": pid, "photo_seen": pid})
+        self.assertTrue(state["voice"]["photo"]["seen"])
+        self.store.save(state)
+        self.assertEqual(json.loads(self.req("GET", "/api/state", cookie=ck)[2])["photo"], "görüldü")
+        st, _, body = self.req("POST", "/api/photo", jpeg("368x448"), ctype="image/jpeg", cookie=ck)   # the old file goes
+        files = sorted(p.name for p in (Path(self.tmp.name) / "messages").glob("photo-*"))
+        self.assertEqual(files, [f"photo-{json.loads(body)['id']}.rgb"])
 
 if __name__ == "__main__":
     unittest.main()

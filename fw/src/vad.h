@@ -3,7 +3,7 @@
 // it). Header-only, so test/test_vad.cpp runs it on the host.
 enum { VAD_FRAME_MS = 20, VAD_MIN_RMS = 400,   // about -38 dBFS: quieter than this is never speech
        VAD_MAX_THR = 1500,                    // about -27 dBFS: a word said into the room frames cannot deafen it
-       VAD_START_FRAMES = 2, VAD_STOP_MS = 800, VAD_WAIT_MS = 5000, VAD_ROOM_FRAMES = 5 };
+       VAD_START_FRAMES = 2, VAD_STOP_MS = 1200, VAD_WAIT_MS = 8000, VAD_ROOM_FRAMES = 5 };   // a child takes her time
 enum VadStep { VAD_WAIT, VAD_START, VAD_ON, VAD_END };
 struct Vad { int thr, above, quiet_ms, waited; bool speech; };
 

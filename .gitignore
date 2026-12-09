@@ -8,3 +8,4 @@ emu/sfx-pilot/
 fw/personal/
 dist/
 *.pem
+.claude/

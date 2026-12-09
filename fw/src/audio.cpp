@@ -25,7 +25,7 @@ static const es8311_mic_gain_t MIC_GAIN = ES8311_MIC_GAIN_30DB;
 // measured as the room, they pushed the detector's threshold to its cap and no answer was ever heard.
 static const int SETTLE_FRAMES = 15;
 static const int FRAME = 320;              // 20 ms
-static const int REC_MAX_MS = 6000;         // (when speech starts and stops: vad.h)
+static const int REC_MAX_MS = 7500;         // (when speech starts and stops: vad.h); + PREROLL under net.cpp's 8 s
 static const int PREROLL = 15 * FRAME;     // 300 ms kept from before the first word
 static const int REC_SAMPLES = RATE * REC_MAX_MS / 1000 + PREROLL;
 

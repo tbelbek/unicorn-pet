@@ -1591,12 +1591,17 @@ static void trick_props(const Game& g, int dy, u32 t) {
     }
 }
 
-// The parents' voice message: a letter with a heart seal, top right; it hops while she has not heard it yet.
+// What the parents sent, in a column top right (Game::mail_row). Each hops while it waits to be opened.
+static int mail_y(const Game& g, int m, bool hop) {
+    return MAIL_Y0 + g.mail_row(m) * MAIL_H + (hop && !g.calm() ? arc((now(g) + m * 500) % 1500, 600, 10) : 0);
+}
+
+// The voice message: a letter with a heart seal.
 static void envelope(const Game& g) {
     static const u16 PAPER = rgb(0xFF, 0xF6, 0xE6), FOLD = rgb(0xE8, 0xD2, 0xB4), EDGE = rgb(0x8A, 0x6A, 0x4A);
     bool fresh = !(g.s.msg_id & MSG_PLAYED);
-    int dy = fresh && !g.calm() ? arc(now(g) % 1500, 600, 10) : 0;
-    int x0 = ENV_X0 + 6, x1 = ENV_X1 - 6, y0 = ENV_Y0 + 14 + dy, y1 = ENV_Y1 - 6 + dy, w = x1 - x0, h = (y1 - y0) * 3 / 5;
+    int top = mail_y(g, MAIL_VOICE, fresh);
+    int x0 = MAIL_X0 + 6, x1 = MAIL_X1 - 6, y0 = top + 14, y1 = top + MAIL_H - 10, w = x1 - x0, h = (y1 - y0) * 3 / 5;
     rrect(x0, y0, x1, y1, 6, PAPER, EDGE, 3);
     for (int x = x0 + 3; x < x1 - 3; x++) {             // the flap: a V from the top corners, 3 px thick
         int d = x - x0 < w / 2 ? x - x0 : x1 - x, y = y0 + 2 + d * h / (w / 2);
@@ -1608,6 +1613,35 @@ static void envelope(const Game& g) {
     ellipse(cx + 5, cy - 3, 6, 6, PINK);
     for (int r = 0; r < 9; r++) fill(cx - 10 + r, cy - 1 + r, cx + 11 - r, cy + r, PINK);
     if (fresh) sparkle(x1 - 2, y0 - 4, 2, YELLOW);
+}
+
+// The hearts: a pink letter with a big heart and how many came.
+static void heart_letter(const Game& g) {
+    static const u16 PAPER = rgb(0xFF, 0xE4, 0xEE), EDGE = rgb(0xC2, 0x3B, 0x6E), RED = rgb(0xF0, 0x3A, 0x5F);
+    int top = mail_y(g, MAIL_HEARTS, true);
+    int x0 = MAIL_X0 + 6, x1 = MAIL_X1 - 6, y0 = top + 14, y1 = top + MAIL_H - 10, cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+    rrect(x0, y0, x1, y1, 6, PAPER, EDGE, 3);
+    ellipse(cx - 8, cy - 5, 10, 10, RED);                 // a big heart
+    ellipse(cx + 8, cy - 5, 10, 10, RED);
+    for (int r = 0; r < 15; r++) fill(cx - 17 + r, cy - 1 + r, cx + 18 - r, cy + r, RED);
+    char n[8];
+    utoa(g.hearts_n > 999 ? 999 : g.hearts_n, n);         // how many: a badge on the corner
+    int bw = text_w(n, 2) + 12;
+    rrect(x1 - bw + 6, y0 - 12, x1 + 6, y0 + 10, 10, YELLOW, EDGE, 2);
+    text(n, x1 + 6 - bw / 2, y0 - 7, 2, EDGE);
+}
+
+// The photo: a little picture frame with a mountain and a sun.
+static void photo_frame(const Game& g) {
+    static const u16 WOOD = rgb(0xC9, 0x8A, 0x4B), DARK = rgb(0x7A, 0x4A, 0x22), SKY = rgb(0x9F, 0xDB, 0xFF),
+                     HILL = rgb(0x5C, 0xC4, 0x6E);
+    int top = mail_y(g, MAIL_PHOTO, !g.photo_seen);
+    int x0 = MAIL_X0 + 8, x1 = MAIL_X1 - 8, y0 = top + 10, y1 = top + MAIL_H - 6;
+    rrect(x0, y0, x1, y1, 4, WOOD, DARK, 3);
+    fill(x0 + 7, y0 + 7, x1 - 7, y1 - 7, SKY);
+    for (int r = 0; r < 16; r++) fill(x0 + 26 - r, y1 - 23 + r, x0 + 28 + r, y1 - 22 + r, HILL);   // a hill
+    ellipse(x1 - 18, y0 + 17, 6, 6, YELLOW);
+    if (!g.photo_seen) sparkle(x1 - 2, y0 - 4, 2, YELLOW);
 }
 
 static void scene_home(const Game& g) {
@@ -1702,6 +1736,8 @@ static void scene_home(const Game& g) {
     turn = 1;
     butterfly(g);
     if (g.envelope()) envelope(g);
+    if (g.mail(MAIL_HEARTS)) heart_letter(g);
+    if (g.mail(MAIL_PHOTO)) photo_frame(g);
     if (g.memory_new && g.memory_at && g.s.care_days) {   // today's picture floats up to her name
         int p = (int)(t - g.memory_at);
         p = p < 0 ? 0 : p > MEMORY_SHOW_MS ? MEMORY_SHOW_MS : p;
@@ -3498,6 +3534,11 @@ void render_band(const Game& g, u16* buf, int y0, int y1) {
     LANG = g.s.lang < STR_LANGS ? g.s.lang : 0;
     SC = g.stage() == STAGE_FOAL ? 4 : 6;
     palettes();
+    if (g.photo_open && g.photo) {          // the parents' photo on the whole screen: just its rows
+        const u16* src = g.photo + CY0 * SCREEN_W;   // (no libc here: the wasm build is freestanding)
+        for (int i = 0, n = (CY1 - CY0) * SCREEN_W; i < n; i++) FB[i] = src[i];
+        return;
+    }
     fill(0, 0, SCREEN_W, SCREEN_H, BLACK);
     char line[32];
     switch (g.scene) {

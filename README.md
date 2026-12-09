@@ -276,8 +276,8 @@ day "what made you happy today?". The schedule is `SCHEDULE` in `tools/routines.
   breakfast plate, a glass of water, a dinner plate, a toy box, a toilet, a bathtub, a heart for the open question), dots
   while she asks, a listening ear while she listens. A yes is a star; the day's stars and a week table (a
   star per question and day) are in parent settings > GÜNLÜK RUTİN > BU HAFTA.
-- **Listening:** after her question the toy records from the microphone (ES8311 ADC, 16 kHz mono) until 0.8 s
-  of silence (at most 6 s; nothing in 5 s is "silent") and sends it to the **listener** on the home Mac
+- **Listening:** after her question the toy records from the microphone (ES8311 ADC, 16 kHz mono) until 1.2 s
+  of silence (at most 7.5 s; nothing in 8 s is "silent") and sends it to the **listener** on the home Mac
   (`server/`, `server/API.md`), which understands it with Whisper. When the listener cannot be reached (2 s
   for /v1/ping, 6 s for the answer) she shows a big ✔ and ✖ and the child taps; the open question then gets
   a kind reply anyway and the recording is kept (at most 7 days and 0.5 MB, on the card or LittleFS) and sent

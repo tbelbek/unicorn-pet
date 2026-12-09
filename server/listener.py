@@ -39,6 +39,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 import routines  # noqa: E402  (question keys and the wording she uses)
 import parent  # noqa: E402
+import family  # noqa: E402
 import voicebot  # noqa: E402
 
 VERSION = 1
@@ -534,6 +535,20 @@ class Handler(BaseHTTPRequestHandler):
                     self.send(404, {"error": "no such message"})
                 else:
                     self.send(200, body=data, ctype="audio/x-unicorn-pack")
+        elif path in ("/family/who", "/family/state"):
+            self.fam.route(self, path[8:])
+        elif path == "/v1/photo":
+            if self.authorised():
+                try:
+                    pid = int(q.get("id", [""])[0])
+                except ValueError:
+                    return self.send(400, {"error": "id"})
+                with self.store.lock:
+                    data = family.photo_file(self.store.load(), pid, self.cfg["messages"])
+                if data is None:
+                    self.send(404, {"error": "no such photo"})
+                else:
+                    self.send(200, body=data, ctype="application/x-unicorn-rgb565")
         elif path == "/login":
             self.send(200, body=parent.login_page(), ctype="text/html")
         elif path in ("/", "/tv"):
@@ -543,7 +558,7 @@ class Handler(BaseHTTPRequestHandler):
                     state = self.store.load()
                 body = {"rutinler": lambda: parent.tab_rutinler(state), "gunluk": lambda: parent.tab_gunluk(self.cfg),
                         "tv": lambda: parent.tab_tv(self.cfg, state),
-                        "oyuncak": lambda: parent.tab_oyuncak(state, self.bot.code_shown() if self.bot.token else None)}
+                        "oyuncak": lambda: parent.tab_oyuncak(state, self.bot.code_shown())}
                 tab = tab if tab in body else "rutinler"
                 err = q.get("e", [""])[0]
                 note = f'<p class="note">Kaydedilemedi: {html.escape(err)}</p>' if err else ""
@@ -566,11 +581,16 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/logout":
             self.auth.logout(self.sid())
             return self.redirect("/login", [("Set-Cookie", "sid=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict")])
-        if path in ("/settings", "/journal/delete", "/tv/label", "/voice/pair"):
+        if path in ("/settings", "/journal/delete", "/tv/label", "/voice/pair", "/voice/heart",
+                    "/voice/forget"):
             if self.parent_ok(page=path != "/tv/label"):
                 {"/settings": self.save_settings, "/journal/delete": self.delete_entry, "/tv/label": self.tv_label,
-                 "/voice/pair": self.voice_pair}[path]()
+                 "/voice/pair": self.voice_pair, "/voice/heart": self.voice_heart,
+                 "/voice/forget": self.voice_forget}[path]()
             return
+        if path.startswith("/family/"):     # the family page's front, from the home server (family.py)
+            return self.fam.route(self, path[8:]) if path[8:] in ("pair", "heart", "voice", "photo", "forget") \
+                else self.send(404, {"error": "not found"})
         if path == "/v1/status":
             if self.authorised() and (b := self.body(64_000)) is not None:
                 try:
@@ -580,6 +600,7 @@ class Handler(BaseHTTPRequestHandler):
                         report = json.loads(b)
                         state = parent.toy_report(state, report)
                         extra = self.bot.status(state, report)   # a voice message to offer, "Dinlendi" to tell
+                        extra.update(family.photo_status(state, report))
                         self.store.save(state)
                 except (ValueError, TypeError, AttributeError) as e:  # a payload of the wrong shape: 400, not a dropped line
                     return self.send(400, {"error": str(e)})
@@ -660,6 +681,17 @@ class Handler(BaseHTTPRequestHandler):
             self.bot.new_code()
             self.redirect("/?t=oyuncak")
 
+    def voice_heart(self):
+        if self.form() is not None:
+            self.bot.add_hearts(1)
+            self.redirect("/?t=oyuncak")
+
+    def voice_forget(self):
+        f = self.form()
+        if f is not None:
+            family.forget(self.store, f.get("h", [""])[-1])
+            self.redirect("/?t=oyuncak")
+
     def delete_entry(self):
         f = self.form()
         if f is not None:
@@ -721,6 +753,7 @@ def serve(cfg, whisper, port, max_connections=MAX_CONNECTIONS):
     Handler.cfg, Handler.whisper = cfg, whisper
     Handler.store, Handler.auth = parent.Store(cfg["state"]), parent.Auth(cfg.get("parent_pin", ""))
     Handler.bot = voicebot.VoiceBot(cfg, Handler.store)
+    Handler.fam = family.Family(cfg, Handler.store, Handler.bot)   # /family/*: off without personal.json family.key
     return Server(("0.0.0.0", port), Handler, max_connections)
 
 

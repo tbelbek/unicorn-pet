@@ -442,14 +442,20 @@ def _voice_card(state, pair):
     code, until = pair
     if code:
         left = max(1, int((until - time.time()) // 60))
-        how = (f'<p>Telegram botuna şu kodu gönderin: <b style="font-size:1.6em;letter-spacing:.15em">{E(code)}</b> '
+        how = (f'<p>Telegram botuna ya da aile sayfasına şu kodu girin: <b style="font-size:1.6em;letter-spacing:.15em">{E(code)}</b> '
                f'<span class="mut">({left} dk geçerli, tek kullanımlık)</span></p>')
     else:
         how = ('<form method="post" action="/voice/pair"><button>Telefon eşleştir</button></form>'
                '<p class="mut">Kod 10 dakika geçerli olur; botu açıp kodu gönderin.</p>')
     last = ("dinlendi" if msg.get("replied") else "bekliyor") if msg else "yok"
-    return (f'<h2>Sesli mesaj</h2><div class="card"><label>Eşleşmiş telefon <span>{n}</span></label>'
-            f'<label>Son mesaj <span>{last}</span></label>{how}</div>')
+    hearts = (v.get("hearts") or {}).get("n", 0)
+    web = "".join(f'<form method="post" action="/voice/forget" class="row"><input type="hidden" name="h" value="{E(d["h"])}">'
+                  f'<label>Aile sayfası: {E(d["label"])} <button>Çıkar</button></label></form>'
+                  for d in state.get("family", {}).get("devices", []))
+    return (f'<h2>Sesli mesaj, kalp ve fotoğraf</h2><div class="card"><label>Telegram\'da eşleşmiş <span>{n}</span></label>'
+            f'{web}<label>Son mesaj <span>{last}</span></label>'
+            f'<label>Bekleyen kalp <span>{hearts or "yok"}</span></label>'
+            f'<form method="post" action="/voice/heart"><button>❤️ Kalp gönder</button></form>{how}</div>')
 
 
 def tab_oyuncak(state, pair=None):

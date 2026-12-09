@@ -319,6 +319,47 @@ void Game::check_poll() {
     poll_at = stamp();
 }
 
+bool Game::mail(int m) const {
+    if (scene != SC_HOME || !screen_on || party) return false;
+    if (m == MAIL_VOICE) return msg_ready && (s.msg_id & MSG_ID_MAX);
+    if (m == MAIL_HEARTS) return hearts_id && !hearts_seen;
+    return m == MAIL_PHOTO && photo && photo_id && !photo_open;
+}
+
+int Game::mail_row(int m) const {
+    if (!mail(m)) return -1;
+    int row = 0;
+    for (int k = 0; k < m; k++) row += mail(k);
+    return row;
+}
+
+int Game::mail_at(int x, int y) const {
+    if (x < MAIL_X0 || x > MAIL_X1 || y < MAIL_Y0) return -1;
+    for (int m = 0; m < MAIL_COUNT; m++)
+        if (int r = mail_row(m); r >= 0 && y < MAIL_Y0 + (r + 1) * MAIL_H) return y >= MAIL_Y0 + r * MAIL_H ? m : -1;
+    return -1;
+}
+
+void Game::hearts_arrived(u16 id, u16 n) {
+    if (!id || !n || id == hearts_id) return;
+    bool knock = !hearts_id || hearts_seen;   // more on top of unopened ones: just a bigger count
+    hearts_id = id;
+    hearts_n = n;
+    hearts_seen = 0;
+    dirty = 1;
+    if (knock && scene == SC_HOME && screen_on && !bedtime() && !party) cue(SFX_KNOCK);
+}
+
+void Game::photo_arrived(u16 id, const u16* px) {
+    id &= PHOTO_ID_MAX;
+    if (!id || !px || id == photo_id) return;
+    photo = px;
+    photo_id = id;
+    photo_seen = photo_open = 0;
+    dirty = 1;
+    if (scene == SC_HOME && screen_on && !bedtime() && !party) cue(SFX_KNOCK);
+}
+
 void Game::message_arrived(u16 id) {
     id &= MSG_ID_MAX;
     if (!id) return;
@@ -1767,6 +1808,10 @@ void Game::input(int type, int x, int y) {
         go(SC_HOME);
         [[fallthrough]];
     case SC_HOME:
+        if (photo_open) {                  // any touch or button puts the photo away
+            if (type == IN_TOUCH || type == IN_SELECT || type == IN_NEXT) { photo_open = 0; dirty = 1; cue(SFX_TAP); }
+            break;
+        }
         if (play_ms >= play_limit_ms()) { if (bedtime()) doze(true); else start_leave(); break; }   // time's up
         if (type == IN_NEXT) {
             menu = (u8)((menu + 1) % MENU_COUNT);
@@ -1789,7 +1834,18 @@ void Game::input(int type, int x, int y) {
             } else if (y < HEADER_Y1) {
                 go(SC_INFO);
                 cue(SFX_INFO);
-            } else if (envelope() && x >= ENV_X0 && x <= ENV_X1 && y >= ENV_Y0 && y <= ENV_Y1) {
+            } else if (mail_at(x, y) == MAIL_HEARTS) {
+                hearts_seen = 1;           // the listener hears it with the next status and forgets them
+                heart_rain = hearts_n < HEART_RAIN_MAX ? hearts_n : HEART_RAIN_MAX;
+                burst(P_HEART, (MAIL_X0 + MAIL_X1) / 2, MAIL_Y0 + MAIL_H / 2, 8);
+                cue(SFX_CHEER);
+                dirty = 1;
+            } else if (mail_at(x, y) == MAIL_PHOTO) {
+                photo_open = photo_seen = 1;   // the listener hears it with the next status
+                photo_at = stamp();
+                cue(SFX_CHEER);
+                dirty = 1;
+            } else if (mail_at(x, y) == MAIL_VOICE) {
                 cue(SFX_MESSAGE);          // the board plays the parents' message (again, as often as she likes)
                 if (!quiet() && !(s.msg_id & MSG_PLAYED)) { s.msg_id |= MSG_PLAYED; want_save = 1; }   // heard: the listener tells them
                 dirty = 1;
@@ -1879,6 +1935,12 @@ void Game::input(int type, int x, int y) {
 
 void Game::step() {
     bool changed = false;
+    if (photo_open && (scene != SC_HOME || !screen_on || since(photo_at) >= PHOTO_MS)) { photo_open = 0; dirty = 1; }
+    if (heart_rain) {                      // the parents' hearts rise over the screen, two at a time
+        int k = heart_rain < 2 ? heart_rain : 2;
+        burst(P_HEART, 40 + (int)(crandom() % 288), 300 + (int)(crandom() % 60), k);
+        heart_rain = (u16)(heart_rain - k);
+    }
     for (int i = 0; i < NPART; i++) {
         Part& p = part[i];
         if (p.kind == P_NONE) continue;

@@ -119,3 +119,51 @@ sync (core Game::check_poll): once each time the screen lights, never in the dar
 sync (away from home) skips the lightings of the next 5 min, then 10, then 20. The bot tells the sender when the toy last reported
 battery power. Nothing the bot says carries
 the child's name.
+
+### Hearts (added)
+A heart emoji to the bot (up to 50 in one message), the parent page's "❤️ Kalp gönder" or the family page adds to
+the hearts waiting (at most 999), each time under a new random id. The toy shows a pink letter with the count; a
+tap opens it and that many hearts (60 at most) rise over the screen.
+
+| Method | Path | Request | Response |
+|---|---|---|---|
+| POST | `/v1/status` | adds `"hearts": <id the toy holds, 0 none>`, `"hearts_seen": <id>` once opened | adds `"hearts": {"id", "n"}` while the waiting ones differ from the toy's |
+
+`hearts_seen` equal to the waiting id clears them; the bot tells the Telegram senders "Kalpleriniz açıldı".
+
+### The parents' photo (added)
+| Method | Path | Request | Response |
+|---|---|---|---|
+| POST | `/v1/status` | adds `"photo": <id the toy holds, 0 none>`, `"photo_seen": <id>` once opened | adds `"photo": <id>` while the listener's photo differs |
+| GET | `/v1/photo?id=<id>` | `X-Token` | 368×448 RGB565 little-endian, 329,728 bytes (binary); 404 once replaced |
+
+The toy keeps it in PSRAM only (two buffers: the one on show is never written) and shows a picture frame on the
+home screen; a tap fills the screen with it until a tap, a button or 30 s.
+
+## The family page (added)
+Voice, hearts and a photo from any phone. Two halves, so this Mac is never opened to the web:
+- **The front** (server/family_front.py, standard library only) runs on the home server with the Cloudflare
+  Tunnel's connector (server/tunnel.py creates the tunnel, route and DNS; server/deploy-family.sh installs both
+  as systemd user services). It serves the page, checks the cookie, Origin, rate limits and body sizes.
+- **The Mac side** (server/family.py): the listener's `/family/*`, called by the front over the home network
+  with a shared key (personal.json `"family": {"host", "key"}`; off without a key: 404, as if not there).
+
+Pairing: the same one-time code as the bot's (the parent page, or `/kod` to the bot). The phone gets a random
+256-bit token in a `__Host-dev` cookie (Secure, HttpOnly, SameSite=Strict, a year); state.json keeps its SHA-256
+and the name given. The bot's phones are told; the parent page lists and removes them. Every request but the page
+and `/api/pair` needs the cookie, and the Mac must know it before a body is read; every POST needs
+`Origin: https://<host>`; 60 actions per phone (and pairing tries per address) per 10 minutes; CSP `'self'`.
+503 `{"error": "mac"}`: the Mac is asleep or away.
+
+| Method | Path (front) | Request | Response |
+|---|---|---|---|
+| GET | `/`, `/app.js`, `/app.css`, `/icon.svg` | — | the page |
+| GET | `/api/state` | cookie | `label`, `message` (bekliyor/dinlendi), `hearts`, `hearts_opened`, `photo`, `toy` |
+| POST | `/api/pair` | `{"code", "label"}` | `{"ok"}` and the cookie; 401 wrong or spent code |
+| POST | `/api/heart` | `{"n": 1..50}` | `{"ok", "hearts": <waiting>}` |
+| POST | `/api/voice` | the page's own recording (audio/webm, audio/mp4, audio/ogg; ≤ 2 MB) | `{"ok", "id"}`; 422 unreadable |
+| POST | `/api/photo` | `image/jpeg` ≤ 1 MB, ≤ 2 MP (the page crops it to 368×448 first) | `{"ok", "id"}`; 422 unreadable |
+| POST | `/api/forget` | — | this phone unpaired |
+
+The Mac side's routes are family.py's docstring: the same actions with `X-Family-Key`, and the phone's token in
+`X-Family-Device`.

@@ -15,6 +15,7 @@
 using namespace up;
 
 static const uint32_t MESSAGE_MS = 20000;   // up to 96 KB over the LAN
+static const uint32_t PHOTO_GET_MS = 30000; // 322 KB over the LAN
 static const uint32_t PING_MS = 2000, ANSWER_MS = 6000, HTTP_MS = 6000, POLL_MS = 60000, RETRY_MS = 60000;
 static const int BODY_MAX = 4096;          // the listener's JSON replies are small; anything bigger is refused
 static const char* const ANSWER_NAME[] = {"", "yes", "no", "unclear", "silent", "said", "tap_yes", "tap_no"};
@@ -31,10 +32,12 @@ struct Snap {                              // the core's state for /v1/status, r
     int battery, fw, update, stars;
     int love;                              // ANNE BABA presses, settled (20 s after the last), -1 not yet known
     u16 msg_have, msg_played;              // the voice message whose audio she holds, the one she listened to (0 none)
+    u16 hearts_have, hearts_seen;          // the hearts she holds, the ones she opened (0 none)
+    u16 photo_have, photo_seen;            // the photo she holds, the one she opened (0 none)
     bool plugged, valid;
 };
 struct Result { uint8_t kind, answer; uint32_t present; uint32_t rev; Settings page; SyncMark mark; };
-enum { R_ANSWER, R_CONFIG, R_SYNCED, R_MESSAGE };   // R_MESSAGE: rev carries the message id
+enum { R_ANSWER, R_CONFIG, R_SYNCED, R_MESSAGE, R_HEARTS, R_PHOTO };   // rev: the id; present: how many hearts / which pbuf
 struct Job { volatile bool full; int question, kind; uint32_t len, local_s; uint8_t* wav; };
 
 static SemaphoreHandle_t mx, talk;         // mx: the shared data below; talk: one HTTP conversation at a time
@@ -53,6 +56,9 @@ static IPAddress ip;                       // the listener, resolved once per co
 static uint8_t* jbuf;                      // a journal entry on its way out
 static char* mbuf;                         // PSRAM: a voice message on its way in (headers, then the pack)
 static const int MBUF_SIZE = AUDIO_MESSAGE_MAX + 1024;
+static const int PHOTO_BYTES = up::SCREEN_W * up::SCREEN_H * 2;   // RGB565 little-endian, the core's u16s
+static char* pbuf[2];                      // PSRAM: the photo on show, and the next one coming in (+ headers)
+static int pbuf_next;                      // the one not on show
 
 // ---- HTTP -------------------------------------------------------------------------------------------
 static int32_t left(uint32_t deadline) { int32_t ms = (int32_t)(deadline - millis()); return ms > 0 ? ms : 0; }
@@ -276,6 +282,10 @@ static String status_json(const Snap& sn, const Settings& st, u32 rev) {
     else s["kid_bday"] = "";
     doc["message"] = sn.msg_have;          // the listener offers its message when this differs
     if (sn.msg_played) doc["message_played"] = sn.msg_played;
+    doc["hearts"] = sn.hearts_have;        // the listener offers newer hearts when this differs
+    if (sn.hearts_seen) doc["hearts_seen"] = sn.hearts_seen;
+    doc["photo"] = sn.photo_have;          // the listener offers its photo when this differs
+    if (sn.photo_seen) doc["photo_seen"] = sn.photo_seen;
     if (sn.love >= 0) doc["love"] = sn.love;   // the listener sends new presses to the parents' Telegram
     doc["battery"] = sn.battery; doc["plugged"] = sn.plugged; doc["fw"] = sn.fw; doc["update"] = sn.update;
     JsonObject day = doc["day"].to<JsonObject>();
@@ -312,6 +322,25 @@ static void fetch_message(int id) {
     push(r);
 }
 
+// GET /v1/photo: the parents' photo, a whole screen of RGB565, into the buffer not on show. Moved to the
+// buffer's start (the headers' length is odd at times: the core reads it as u16s).
+static void fetch_photo(int id) {
+    char* b = pbuf[pbuf_next];
+    if (!b) return;
+    char path[32];
+    snprintf(path, sizeof path, "/v1/photo?id=%d", id);
+    int at = 0, blen = 0;
+    int st = http_into("GET", path, nullptr, 0, nullptr, PHOTO_GET_MS, nullptr, b, PHOTO_BYTES + 1024, &at, &blen);
+    if (st != 200 || blen != PHOTO_BYTES) {
+        Serial.printf("photo %d: not taken (%d, %d bytes)\n", id, st, blen);
+        return;
+    }
+    memmove(b, b + at, PHOTO_BYTES);
+    Result r = {R_PHOTO, 0, (uint32_t)pbuf_next, (uint32_t)id, {}, {}};
+    push(r);
+    pbuf_next ^= 1;
+}
+
 // GET /v1/config (a newer page config), then POST /v1/status with the result; the core applies the same
 // merge on the main task (Result). Called with `talk` held, while the link is up.
 static void sync_now() {
@@ -338,8 +367,16 @@ static void sync_now() {
         Result r = {R_SYNCED, 0, 0, new_rev, page, sn.mark};   // clears only the edits this status carried
         push(r);
         JsonDocument doc;
-        int id = deserializeJson(doc, reply) ? 0 : doc["message"] | 0;
+        bool ok = !deserializeJson(doc, reply);
+        int id = ok ? doc["message"] | 0 : 0;
+        int hid = ok ? doc["hearts"]["id"] | 0 : 0, hn = ok ? doc["hearts"]["n"] | 0 : 0;
+        if (hid > 0 && hid <= 0xFFFF && hn > 0 && hid != sn.hearts_have) {
+            Result h = {R_HEARTS, 0, (uint32_t)(hn > 0xFFFF ? 0xFFFF : hn), (uint32_t)hid, {}, {}};
+            push(h);
+        }
         if (id > 0 && id <= MSG_ID_MAX && id != sn.msg_have) fetch_message(id);
+        int pid = ok ? doc["photo"] | 0 : 0;
+        if (pid > 0 && pid <= up::PHOTO_ID_MAX && pid != sn.photo_have) fetch_photo(pid);
     }
 }
 
@@ -487,6 +524,8 @@ void net_begin() {
     tv_job.wav = (uint8_t*)ps_malloc(cap);
     jbuf = (uint8_t*)ps_malloc(cap);
     mbuf = (char*)ps_malloc(MBUF_SIZE);
+    pbuf[0] = (char*)ps_malloc(PHOTO_BYTES + 1024);
+    pbuf[1] = (char*)ps_malloc(PHOTO_BYTES + 1024);
     xTaskCreatePinnedToCore(net_task, "net", 12288, nullptr, 1, &task, 0);
 }
 
@@ -533,6 +572,10 @@ void net_poll(Game& g, uint32_t now) {
         snap.update = g.update_waiting() ? g.update_ver : 0;
         snap.msg_have = g.msg_ready ? g.s.msg_id & MSG_ID_MAX : 0;
         snap.msg_played = g.s.msg_id & MSG_PLAYED ? g.s.msg_id & MSG_ID_MAX : 0;
+        snap.hearts_have = g.hearts_id;
+        snap.hearts_seen = g.hearts_seen ? g.hearts_id : 0;
+        snap.photo_have = g.photo ? g.photo_id : 0;
+        snap.photo_seen = g.photo && g.photo_seen ? g.photo_id : 0;
         if (love_live < 0) { love_live = g.s.love; snap.love = love_live; }   // at boot: settled, nothing to tell
         snap.valid = true;
         if (!last_nets || now - last_nets >= 10000) { last_nets = now ? now : 1; nets_n = wifi_known(nets, WIFI_KNOWN_MAX); }
@@ -558,6 +601,8 @@ void net_poll(Game& g, uint32_t now) {
         if (r.kind == R_ANSWER) g.listen_result(r.answer);
         else if (r.kind == R_CONFIG) g.apply_settings(r.rev, r.page, r.present);
         else if (r.kind == R_MESSAGE) g.message_arrived((u16)r.rev);
+        else if (r.kind == R_HEARTS) g.hearts_arrived((u16)r.rev, (u16)r.present);
+        else if (r.kind == R_PHOTO) g.photo_arrived((u16)r.rev, (const u16*)pbuf[r.present & 1]);
         else g.settings_synced(r.mark);
     }
 }

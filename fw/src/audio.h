@@ -16,7 +16,7 @@ void audio_set_rail(void (*rail)(bool on));   // the codec's analog supply, swit
 void audio_sleep();          // main task: the codec suspended and I2S stopped while nothing plays (woken by play/listen)
 
 // Listening (up::LK_*): after whatever is playing, the task records from the codec's ADC, 16 kHz mono.
-//   LK_YESNO / LK_OPEN: from the first speech until 0.8 s of silence, at most 6 s (nothing in 5 s: silent)
+//   LK_YESNO / LK_OPEN: from the first speech until 1.2 s of silence, at most 7.5 s (nothing in 8 s: silent)
 //   LK_LEVEL: about 1 s, only the level is kept     LK_TV: 5 s
 void audio_mic(bool on);     // main task only (I2C): the codec's microphone path powered up or down
 void audio_listen(int kind);
