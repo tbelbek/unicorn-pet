@@ -5,7 +5,8 @@ https://<host> to 127.0.0.1:<port> here; this front serves the page and passes e
 (/family/*, server/family.py) over the home network with a shared key. Python's standard library only.
 
 Who may use it: a phone paired once with the one-time code the parent page (or the bot's /kod) shows. Pairing
-hands the phone a random 256-bit token in a __Host- cookie (Secure, HttpOnly, SameSite=Strict, a year); the Mac
+hands the phone a random 256-bit token in a __Host- cookie (Secure, HttpOnly, SameSite=Lax so a link from a chat app
+opens it too: every POST is held to Origin; a year); the Mac
 keeps only its SHA-256. Here: a request without the cookie is refused, and a big body is read only after the Mac
 knew the token; every POST must come from the page itself (Origin); rate limits per phone and per address for
 pairing; nothing is logged but the phone's name.
@@ -185,7 +186,7 @@ class Handler(BaseHTTPRequestHandler):
             if code != 200:
                 return self.relay(code, obj)
             return self.send(200, {"ok": True}, headers=[(
-                "Set-Cookie", f"{COOKIE}={obj['token']}; Path=/; Max-Age={TOKEN_S}; Secure; HttpOnly; SameSite=Strict")])
+                "Set-Cookie", f"{COOKIE}={obj['token']}; Path=/; Max-Age={TOKEN_S}; Secure; HttpOnly; SameSite=Lax")])
         op = {"/api/heart": "heart", "/api/voice": "voice", "/api/photo": "photo", "/api/forget": "forget"}.get(path)
         if not op:
             return self.refuse(404, "not found")
@@ -214,7 +215,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.refuse(413, "size")
         code, obj = f.ask("POST", op, t, body=raw, headers=headers, timeout=timeout)
         self.note(code, who.get("label", ""))
-        extra = [("Set-Cookie", f"{COOKIE}=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Strict")] \
+        extra = [("Set-Cookie", f"{COOKIE}=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Lax")] \
             if op == "forget" and code == 200 else []
         if code == 200:
             return self.send(200, obj, headers=extra)

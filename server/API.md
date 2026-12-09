@@ -149,11 +149,12 @@ Voice, hearts and a photo from any phone. Two halves, so this Mac is never opene
   with a shared key (personal.json `"family": {"host", "key"}`; off without a key: 404, as if not there).
 
 Pairing: the same one-time code as the bot's (the parent page, or `/kod` to the bot). The phone gets a random
-256-bit token in a `__Host-dev` cookie (Secure, HttpOnly, SameSite=Strict, a year); state.json keeps its SHA-256
+256-bit token in a `__Host-dev` cookie (Secure, HttpOnly, SameSite=Lax, a year; POSTs are held to Origin); state.json keeps its SHA-256
 and the name given. The bot's phones are told; the parent page lists and removes them. Every request but the page
 and `/api/pair` needs the cookie, and the Mac must know it before a body is read; every POST needs
 `Origin: https://<host>`; 60 actions per phone (and pairing tries per address) per 10 minutes; CSP `'self'`.
-503 `{"error": "mac"}`: the Mac is asleep or away.
+503 `{"error": "mac"}`: the Mac is asleep or away. A Cloudflare firewall rule may keep the page to some countries;
+outside them a request with the cookie still passes (the front checks it), pairing never does.
 
 | Method | Path (front) | Request | Response |
 |---|---|---|---|

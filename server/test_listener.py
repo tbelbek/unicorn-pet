@@ -862,7 +862,7 @@ class FamilyPage(unittest.TestCase):
     def paired(self, label="Anne"):
         st, ck, _ = self.req("POST", "/api/pair", {"code": self.bot.new_code(), "label": label})
         self.assertEqual(st, 200)
-        for part in ("Secure", "HttpOnly", "SameSite=Strict", "Path=/"):
+        for part in ("Secure", "HttpOnly", "SameSite=Lax", "Path=/"):
             self.assertIn(part, ck)
         return ck.split(";")[0]
 
