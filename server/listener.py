@@ -41,6 +41,7 @@ import routines  # noqa: E402  (question keys and the wording she uses)
 import parent  # noqa: E402
 import family  # noqa: E402
 import custom  # noqa: E402
+import push  # noqa: E402
 import voicebot  # noqa: E402
 
 VERSION = 1
@@ -602,7 +603,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path.startswith("/family/"):     # the family page's front, from the home server (family.py)
             return self.fam.route(self, path[8:]) if path[8:] in ("pair", "heart", "voice", "photo", "forget",
-                                                                         "settings", "routines") \
+                                                                         "settings", "routines", "push") \
                 else self.send(404, {"error": "not found"})
         if path == "/v1/status":
             if self.authorised() and (b := self.body(64_000)) is not None:
@@ -615,10 +616,13 @@ class Handler(BaseHTTPRequestHandler):
                         extra = self.bot.status(state, report)   # a voice message to offer, "Dinlendi" to tell
                         extra.update(family.photo_status(state, report))
                         extra.update(custom.status(state, report))
+                        hearts = family.photo_hearts(state, report)
                         self.store.save(state)
                 except (ValueError, TypeError, AttributeError) as e:  # a payload of the wrong shape: 400, not a dropped line
                     return self.send(400, {"error": str(e)})
                 self.send(200, {"ok": True, **extra})
+                if hearts:                 # her taps on the photo: a notification to its sender's phone
+                    self.fam.notify_hearts(hearts)
                 n = love_news(before, state["toy"].get("love"))
                 if n:  # presses while the toy was out of reach arrive together: one message
                     telegram(self.cfg, love_text(n, state["toy"]["love"]))
@@ -771,7 +775,11 @@ def serve(cfg, whisper, port, max_connections=MAX_CONNECTIONS):
     custom.load_key()
     Handler.custom = custom.Builder(Handler.store, cfg["state"].parent / "custom.bin",
                                     cfg.get("spoken", {}).get("tr", cfg.get("name", "")))
-    Handler.fam = family.Family(cfg, Handler.store, Handler.bot, Handler.custom)   # /family/*: off without family.key
+    try:
+        vapid = push.load_key()            # (the venv has `cryptography`; without it the page offers no notifications)
+    except ImportError:
+        vapid = None
+    Handler.fam = family.Family(cfg, Handler.store, Handler.bot, Handler.custom, vapid)   # /family/*: off without family.key
     return Server(("0.0.0.0", port), Handler, max_connections)
 
 

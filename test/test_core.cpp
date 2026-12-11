@@ -1784,14 +1784,30 @@ TEST(the_parents_photo) {
     EQ(same, SCREEN_W * SCREEN_H);                  // the whole screen is the photo
     render_band(g, fb, 100, 122); EQ(fb[0], px[100 * SCREEN_W]); EQ(fb[21 * SCREEN_W + 367], px[121 * SCREEN_W + 367]);
     shot(g, "62_photo_open");
-    g.input(IN_TOUCH, 20, 400);                     // a tap where the menu is: the photo goes away, nothing else
-    CHECK(!g.photo_open); EQ(g.scene, SC_HOME); EQ(g.take_sfx(), SFX_TAP);
+    EQ(g.photo_hearts, 0);
+    g.input(IN_TOUCH, 20, 400); EQ(g.photo_hearts, 0);   // the opening tap's bounce: no heart
+    g.tick(300); g.take_sfx();
+    g.input(IN_TOUCH, 20, 400);                     // a tap where the menu is: a heart for the parents, nothing else
+    CHECK(g.photo_open); EQ(g.scene, SC_HOME); EQ(g.take_sfx(), SFX_POP); EQ(g.photo_hearts, 1);
+    CHECK(g.particles() > 0);
+    for (int i = 0; i < 4; i++) { g.input(IN_TOUCH, 100 + i * 40, 200); g.tick(100); }
+    EQ(g.photo_hearts, 5);
+    for (int i = 0; i < 5; i++) g.tick(100);
+    render(g, fb); same = 0;
+    for (int i = 0; i < SCREEN_W * SCREEN_H; i++) same += fb[i] == px[i];
+    CHECK(same < SCREEN_W * SCREEN_H);              // the hearts rise over the photo
+    shot(g, "63_photo_hearts");
+    for (int i = 0; i < PHOTO_MS / 100 - 20; i++) { g.screen_on = 1; g.idle_ms = 0; g.tick(100); }
+    CHECK(g.photo_open);                            // the time runs from the last tap
+    g.input(IN_SELECT, 0, 0);                       // a button puts it away
+    CHECK(!g.photo_open); EQ(g.scene, SC_HOME); EQ(g.take_sfx(), SFX_TAP); EQ(g.photo_hearts, 5);
     CHECK(g.mail(MAIL_PHOTO));                      // still there to look at again, without its sparkle
     g.input(IN_TOUCH, x, MAIL_Y0 + MAIL_H + 20); CHECK(g.photo_open);
     for (int i = 0; i < PHOTO_MS / 100 + 2; i++) { g.screen_on = 1; g.idle_ms = 0; g.tick(100); }
     CHECK(!g.photo_open);                           // closes by itself
     g.input(IN_TOUCH, x, MAIL_Y0 + MAIL_H + 20); CHECK(g.photo_open);
     g.photo_arrived(8, px); CHECK(!g.photo_open); CHECK(!g.photo_seen);   // a new one: put away, sparkling
+    EQ(g.photo_hearts, 0);                          // and its hearts start again
 }
 
 TEST(the_childs_birthday_party) {

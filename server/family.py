@@ -10,6 +10,7 @@ Routes (POST unless noted; all need X-Family-Key; all but pair need X-Family-Dev
   pair {code, label} -> {token} | 401     GET who -> {label}      GET state -> what the page shows
   heart {n}    voice (body: the recording, X-Audio-Type: demuxer)    photo (body: JPEG)    forget
   GET settings -> the parent page's settings (Oyuncak, Rutinler)    settings {patch} -> saved as from the parent page
+  GET routines / routines {slot, routine} (custom.py)    push {subscription} -> this phone's notifications (push.py)
 """
 import hashlib
 import hmac
@@ -17,12 +18,14 @@ import json
 import re
 import secrets
 import subprocess
+import threading
 import time
 from datetime import datetime
 from pathlib import Path
 
 import parent
 import custom  # noqa: E402
+import push  # noqa: E402
 import voicebot
 
 LABEL_MAX = 24
@@ -76,8 +79,10 @@ def forget(store, h):
 
 
 class Family:
-    def __init__(self, cfg, store, bot, routines=None):
+    def __init__(self, cfg, store, bot, routines=None, vapid=None):
         self.key = (cfg.get("family") or {}).get("key", "")
+        self.vapid = vapid                 # push.py's key (None: no notifications, no cryptography package)
+        self.host = (cfg.get("family") or {}).get("host", "")
         self.store, self.bot, self.routines = store, bot, routines
         self.dir = Path(cfg["messages"])
 
@@ -116,10 +121,36 @@ class Family:
         return {"message": ("dinlendi" if msg.get("replied") else "bekliyor") if msg else None,
                 "hearts": (v.get("hearts") or {}).get("n", 0), "hearts_opened": v.get("hearts_opened"),
                 "photo": ("görüldü" if photo.get("seen") else "bekliyor") if photo else None,
+                "photo_hearts": photo.get("total", 0),
+                "push_key": push.b64u(push.raw_public(self.vapid)) if self.vapid else None,
                 "toy": {"last_seen": seen_epoch(t.get("last_seen")), "plugged": t.get("plugged"),
                         "battery": t.get("battery")}}
 
-    def keep_photo(self, raw):
+    def notify_hearts(self, news, background=True):
+        """news: photo_hearts()'s (subscription, total, photo id). Sent on a thread; a subscription the push service
+        says is gone (404/410) is forgotten."""
+        sub, total, pid = news
+
+        def go():
+            msg = {"title": "🦄 Unicorn", "body": f"Fotoğrafınıza {total} kalp geldi ❤️", "tag": f"photo-{pid}"}
+            st = push.send(self.vapid, sub, msg, f"https://{self.host}" if self.host else "mailto:unicorn@invalid",
+                           topic=f"photo{pid}")
+            log(f"photo hearts ({total}) to a phone: {st}")
+            if st in (404, 410):
+                with self.store.lock:
+                    state = self.store.load()
+                    for d in state.get("family", {}).get("devices", []):
+                        if d.get("push") and d["push"]["endpoint"] == sub["endpoint"]:
+                            d["push"] = None
+                    self.store.save(state)
+        if not self.vapid:
+            return
+        if background:
+            threading.Thread(target=go, daemon=True).start()
+        else:
+            go()
+
+    def keep_photo(self, raw, by=None):
         self.dir.mkdir(parents=True, exist_ok=True)
         with self.store.lock:
             state = self.store.load()
@@ -131,7 +162,7 @@ class Family:
             tmp = f.with_suffix(".tmp")
             tmp.write_bytes(raw)
             tmp.replace(f)
-            v["photo"] = {"id": pid, "at": int(time.time()), "seen": False}
+            v["photo"] = {"id": pid, "at": int(time.time()), "seen": False, "by": by}   # by: the sender's hash
             self.store.save(state)
         if old.get("id"):
             (self.dir / f"photo-{old['id']}.rgb").unlink(missing_ok=True)
@@ -249,8 +280,45 @@ class Family:
                 log(f"photo failed: {type(e).__name__}")
                 return h.send(422, {"error": "could not read the photo"})
             log(f"photo from {who['label']}")
-            return h.send(200, {"ok": True, "id": self.keep_photo(raw)})
+            return h.send(200, {"ok": True, "id": self.keep_photo(raw, who["h"])})
+        if op == "push":                   # {"subscription": PushSubscription.toJSON()} or null to stop
+            raw = h.body(4000)
+            if raw is None:
+                return
+            if not self.vapid:
+                return h.send(503, {"error": "push"})
+            try:
+                sub = json.loads(raw).get("subscription")
+                sub = push.check(sub) if sub is not None else None
+            except (ValueError, AttributeError, TypeError):
+                return h.send(400, {"error": "subscription"})
+            with self.store.lock:
+                st = self.store.load()
+                for d in st.get("family", {}).get("devices", []):
+                    if d["h"] == who["h"]:
+                        d["push"] = sub
+                self.store.save(st)
+            return h.send(200, {"ok": True})
         h.send(404, {"error": "not found"})
+
+
+def photo_hearts(state, body):
+    """Inside /v1/status (store lock held): her taps on the photo since the last report. The toy counts in RAM,
+    so a count that went down is a restart: what it has now is all new. Returns (sender's push subscription,
+    total so far, photo id) when there is news for a sender who turned notifications on, else None."""
+    p = (state.get("voice") or {}).get("photo")
+    n = body.get("photo_hearts")
+    if not p or body.get("photo") != p["id"] or type(n) is not int or not 0 <= n <= 9999:
+        return None
+    last = p.get("last", 0)
+    if n == last:
+        return None
+    new = n - last if n > last else n
+    p["last"], p["total"] = n, p.get("total", 0) + new
+    if not new:
+        return None
+    sub = next((d.get("push") for d in state.get("family", {}).get("devices", []) if d["h"] == p.get("by")), None)
+    return (sub, p["total"], p["id"]) if sub else None
 
 
 def photo_status(state, body):

@@ -3537,6 +3537,7 @@ void render_band(const Game& g, u16* buf, int y0, int y1) {
     if (g.photo_open && g.photo) {          // the parents' photo on the whole screen: just its rows
         const u16* src = g.photo + CY0 * SCREEN_W;   // (no libc here: the wasm build is freestanding)
         for (int i = 0, n = (CY1 - CY0) * SCREEN_W; i < n; i++) FB[i] = src[i];
+        particles(g);                       // her hearts rise over it
         return;
     }
     fill(0, 0, SCREEN_W, SCREEN_H, BLACK);

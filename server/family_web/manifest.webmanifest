@@ -1,0 +1,10 @@
+{
+  "name": "Unicorn",
+  "short_name": "Unicorn",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#fff3fa",
+  "theme_color": "#ffd6ec",
+  "icons": [{"src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any"}]
+}

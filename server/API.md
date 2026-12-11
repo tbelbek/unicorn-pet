@@ -159,6 +159,23 @@ back, renamed) and applies its table. Format: `"UCR1"`, u16 ver, u16 8, 8 × (u8
 u16 0), then a UPO1 pack of 100 clips (0–9 yes, 10–19 no, 20 + 10·slot: its asks). A yes gives hearts, not a
 star. Answers come to `/v1/answer` with `X-Question: C1`..`C8` (yesno only) and in the day's answers.
 
+### Hearts on the photo, and notifications (added)
+
+While the parents' photo is open on the toy, each tap on it is a heart (`Game::photo_hearts`, RAM, per photo;
+the tap that opened it does not count; buttons close it, 30 s after the last tap it closes by itself). The
+toy reports `"photo_hearts": n` with `"photo"` in `/v1/status`, settled like the love presses (20 s after the
+last tap, one status). The Mac keeps the photo's running total (a count that went down is a restart: all new)
+and sends **the photo's sender** a Web Push: "Fotoğrafınıza N kalp geldi ❤️", one notification per photo
+(`tag`/`Topic` photo-<id>: a later burst replaces it). `/api/state` shows `photo_hearts`.
+
+Web Push (`server/push.py`, the `cryptography` package in the listener's venv): VAPID ES256 (key made once in
+`~/.config/unicorn-pet/vapid.pem`, 600; its public half is `/api/state` `push_key`), RFC 8291 aes128gcm (checked
+against the RFC's test vector). The page's "🔔 Kalp gelince bana haber ver" registers `sw.js` (notifications only,
+no fetch handler) and `POST /api/push {"subscription": PushSubscription.toJSON()}` (null stops); it re-sends the
+subscription on every visit once allowed. Only https endpoints of FCM, Apple, Mozilla and Windows push services
+are accepted and contacted, without following redirects; a 404/410 forgets the subscription. iPhone: web push only
+in the page added to the Home Screen, which has its own cookies (pair again there).
+
 ## The family page (added)
 Voice, hearts and a photo from any phone. Two halves, so this Mac is never opened to the web:
 - **The front** (server/family_front.py, standard library only) runs on the home server with the Cloudflare

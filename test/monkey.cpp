@@ -220,6 +220,7 @@ static void sound(bool dark, bool asleep, u32 dt) {
         clip = -1;                         // (the routine rules below are about routine clips)
     }
     RULE(!G.photo_open || (G.scene == SC_HOME && G.photo), "a photo open away from home");
+    RULE(G.photo_hearts <= PHOTO_HEARTS_MAX && (G.photo || !G.photo_hearts), "hearts for a photo that is not there");
     if (sfx == SFX_MESSAGE) RULE(G.scene == SC_HOME && G.msg_ready && (G.s.msg_id & MSG_PLAYED), "a voice message she did not tap");
     RULE((clip < R_CLIPS || (G.has_custom && clip < R_CLIPS + C_CLIPS)) && (clip < 0 || G.has_routines),
          "a routine clip that is not there");

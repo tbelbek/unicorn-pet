@@ -52,12 +52,54 @@ async function refresh() {
                        : s.message === "bekliyor" ? "Son mesaj dinlenmeyi bekliyor…" : "";
   $("hearts").textContent = s.hearts ? s.hearts + " kalp açılmayı bekliyor"
                           : s.hearts_opened ? "Kalpler açıldı ✓ (" + ago(s.hearts_opened) + ")" : "";
-  $("photostate").textContent = s.photo === "görüldü" ? "Son fotoğraf görüldü ✓"
-                              : s.photo === "bekliyor" ? "Son fotoğraf görülmeyi bekliyor…" : "";
+  $("photostate").textContent = (s.photo === "görüldü" ? "Son fotoğraf görüldü ✓"
+                              : s.photo === "bekliyor" ? "Son fotoğraf görülmeyi bekliyor…" : "") +
+                              (s.photo_hearts ? " · " + s.photo_hearts + " kalp ❤️" : "");
+  pushKey = s.push_key;
+  notifyState();
   const t = s.toy || {};
   $("toy").textContent = "Oyuncak en son " + ago(t.last_seen) + " göründü" +
     (t.plugged === false ? " · pilde: ekranı açılınca alır" : t.plugged ? " · şarjda" : "");
 }
+
+// -- notifications: the toy's hearts on your photo (Web Push; the Mac sends, sw.js shows)
+let pushKey = null;
+const pushable = () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+const ios = /iPhone|iPad|iPod/.test(navigator.userAgent);
+function key(b64) {
+  const s = atob((b64 + "===".slice((b64.length + 3) % 4)).replace(/-/g, "+").replace(/_/g, "/"));
+  return Uint8Array.from(s, (c) => c.charCodeAt(0));
+}
+async function subscribe() {   // also on every visit once allowed: a rotated subscription reaches the Mac again
+  const reg = await navigator.serviceWorker.register("/sw.js");
+  await navigator.serviceWorker.ready;
+  const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key(pushKey) });
+  await post("/api/push", { subscription: sub.toJSON() });
+}
+function notifyState() {
+  const hint = $("notifyhint"), b = $("notify");
+  if (!pushKey) { b.hidden = hint.hidden = true; return; }
+  if (!pushable()) {
+    b.hidden = true;
+    hint.hidden = !ios;
+    hint.textContent = "Bildirim için: Safari'de Paylaş › Ana Ekrana Ekle, sonra oradan açıp yeniden eşleştirin.";
+    return;
+  }
+  const p = Notification.permission;
+  b.hidden = p !== "default";
+  hint.hidden = p === "default";
+  hint.textContent = p === "granted" ? "Kalp gelince bildirim gelir ✓" : "Bildirimler bu tarayıcıda kapalı (ayarlardan açılabilir).";
+  if (p === "granted" && !subscribe.done) { subscribe.done = true; subscribe().catch(() => { subscribe.done = false; }); }
+}
+$("notify").addEventListener("click", async () => {
+  try {
+    if (await Notification.requestPermission() !== "granted") return notifyState();
+    subscribe.done = true;
+    await subscribe();
+    flash("Bildirimler açıldı ✓");
+  } catch (err) { subscribe.done = false; flash(err.message || "Bildirim açılamadı."); }
+  notifyState();
+});
 
 // -- pairing
 $("pairform").addEventListener("submit", async (e) => {

@@ -26,6 +26,7 @@ import voicebot as VB
 import family as F
 import family_front as FF
 import custom as C
+import push as W
 import voice as V
 
 YES = ["evet", "Evet.", "Evet fırçaladım", "EVET!", "eveeet", "Evet, fırçaladım.", "hı hı", "Hı hı.", "Hıhı",
@@ -809,6 +810,45 @@ class VoiceMessages(unittest.TestCase):
             VB.to_pack(b"not ogg at all")
 
 
+def decrypt(body, phone, auth):
+    """RFC 8291 on the phone's side: what its browser does with a push (the test's check of push.encrypt)."""
+    import hashlib
+    import hmac as H
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    mac = lambda k, d: H.new(k, d, hashlib.sha256).digest()  # noqa: E731
+    salt, rs, idlen = body[:16], *struct.unpack(">IB", body[16:21])
+    as_pub = body[21:21 + idlen]
+    shared = phone.exchange(ec.ECDH(), ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), as_pub))
+    ikm = mac(mac(auth, shared), b"WebPush: info\x00" + W.raw_public(phone) + as_pub + b"\x01")
+    prk = mac(salt, ikm)
+    plain = AESGCM(mac(prk, b"Content-Encoding: aes128gcm\x00\x01")[:16]).decrypt(
+        mac(prk, b"Content-Encoding: nonce\x00\x01")[:12], body[21 + idlen:], None)
+    assert rs == 4096 and plain.endswith(b"\x02")
+    return plain[:-1]
+
+
+class WebPush(unittest.TestCase):
+    def test_rfc8291_test_vector(self):     # RFC 8291 Appendix A, byte for byte
+        from cryptography.hazmat.primitives.asymmetric import ec
+        priv = lambda b: ec.derive_private_key(int.from_bytes(W.unb64u(b), "big"), ec.SECP256R1())  # noqa: E731
+        body = W.encrypt(b"When I grow up, I want to be a watermelon",
+                         W.unb64u("BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4"),
+                         W.unb64u("BTBZMqHH6r4Tts7J_aSIgg"), salt=W.unb64u("DGv6ra1nlYgDCS1FRnbzlw"),
+                         eph=priv("yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw"))
+        self.assertEqual(W.b64u(body), "DGv6ra1nlYgDCS1FRnbzlwAAEABBBP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS"
+                         "6TlzAC8wEqKK6PBru3jl7A_yl95bQpu6cVPTpK4Mqgkf1CXztLVBSt2Ks3oZwbuwXPXLWyouBWLVWGNWQexSgSxsj_Qulcy4a-fN")
+        ua = priv("q1dXpw3UpT5VOmu_cf_v6ih07Aems3njxI-JWgLcM94")
+        self.assertEqual(decrypt(body, ua, W.unb64u("BTBZMqHH6r4Tts7J_aSIgg")), b"When I grow up, I want to be a watermelon")
+
+    def test_the_key_is_made_once_and_kept_private(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "k" / "vapid.pem"
+            a = W.load_key(f)
+            self.assertEqual(stat.S_IMODE(f.stat().st_mode), 0o600)
+            self.assertEqual(W.raw_public(W.load_key(f)), W.raw_public(a))
+
+
 class FamilyPage(unittest.TestCase):
     """The family page end to end over real HTTP: the front (family_front.py, the home server's) in front of the
     listener's /family/* (family.py): pairing with the one-time code, nothing without the cookie, the photo."""
@@ -827,7 +867,9 @@ class FamilyPage(unittest.TestCase):
         def api(method, net_timeout=15, **f):
             self.sent.append((f["chat_id"], f["text"]))
             return {}
-        cfg = {"voice_bot": {"token": "T"}, "messages": d / "messages", "family": {"key": self.KEY}, "token": "toy"}
+        cfg = {"voice_bot": {"token": "T"}, "messages": d / "messages", "family": {"key": self.KEY, "host": self.HOST},
+               "token": "toy"}
+        self.vapid = W.load_key(d / "vapid.pem")
         self.bot = VB.VoiceBot(cfg, self.store, api=api)
         self.bot.background = False
         self.spoken, self.mute = [], False
@@ -843,7 +885,7 @@ class FamilyPage(unittest.TestCase):
         self.routines = C.Builder(self.store, d / "custom.bin", "Kuzu", speak=speak)
         self.routines.background = False
         H = type("H", (L.Handler,), {"cfg": cfg, "store": self.store, "bot": self.bot, "custom": self.routines,
-                                     "fam": F.Family(cfg, self.store, self.bot, self.routines),
+                                     "fam": F.Family(cfg, self.store, self.bot, self.routines, self.vapid),
                                      "log_message": lambda *a: None})
         self.mac = L.Server(("127.0.0.1", 0), H)
         self.mac_url = f"http://127.0.0.1:{self.mac.server_address[1]}"
@@ -851,9 +893,11 @@ class FamilyPage(unittest.TestCase):
         for s in (self.mac, self.srv):
             threading.Thread(target=s.serve_forever, daemon=True).start()
         self.orig_pack = F.voicebot.to_pack
+        self.orig_open = W._open
 
     def tearDown(self):
         F.voicebot.to_pack = self.orig_pack
+        W._open = self.orig_open
         for s in (self.srv, self.mac):
             s.shutdown()
             s.server_close()
@@ -1028,6 +1072,64 @@ class FamilyPage(unittest.TestCase):
         self.assertIsNone(json.loads(body)["routines"][2])
         self.assertEqual(C.clean("Dişler\x00 [whisper] <b>tamam mı\u200b"), "Dişler whisper btamam mı?")
         self.assertEqual(self.req("GET", "/api/routines")[0], 401)
+
+    def test_hearts_on_the_photo_reach_the_senders_phone(self):
+        from cryptography.hazmat.primitives.asymmetric import ec
+        ck = self.paired()
+        s = json.loads(self.req("GET", "/api/state", cookie=ck)[2])
+        self.assertEqual(W.raw_public(self.vapid), W.unb64u(s["push_key"]))   # the page subscribes with it
+        phone = ec.generate_private_key(ec.SECP256R1())  # the browser's keys
+        auth = os.urandom(16)
+        sub = {"endpoint": "https://fcm.googleapis.com/fcm/send/abc:123", "keys": {"p256dh": W.b64u(W.raw_public(phone)),
+                                                                                  "auth": W.b64u(auth)}}
+        for bad in ({**sub, "endpoint": "http://fcm.googleapis.com/x"}, {**sub, "endpoint": "https://evil.example/x"},
+                    {**sub, "endpoint": "https://fcm.googleapis.com.evil.example/x"},
+                    {**sub, "endpoint": "https://fcm.googleapis.com:8443/x"}, {**sub, "endpoint": "https://a@fcm.googleapis.com/x"},
+                    {**sub, "keys": {**sub["keys"], "auth": "AAAA"}}, {**sub, "keys": {**sub["keys"], "p256dh": W.b64u(b"\x04" + b"\x01" * 64)}},
+                    "x"):
+            self.assertEqual(self.req("POST", "/api/push", {"subscription": bad}, cookie=ck)[0], 400, bad)
+        self.assertEqual(self.req("POST", "/api/push", {"subscription": sub}, cookie=ck)[0], 200)
+        W.check({**sub, "endpoint": "https://web.push.apple.com/QGx"})   # Apple's and Mozilla's too
+        W.check({**sub, "endpoint": "https://updates.push.services.mozilla.com/wpush/v2/x"})
+        F.voicebot.to_pack = lambda data, fmt="ogg", timeout=30: b"x"
+        jpeg = V.ffmpeg(["-f", "lavfi", "-i", "color=c=pink:s=640x480", "-frames:v", "1", "-f", "image2", "-c:v", "mjpeg",
+                         "pipe:1"], b"")
+        st, _, body = self.req("POST", "/api/photo", jpeg, ctype="image/jpeg", cookie=ck)
+        pid = json.loads(body)["id"]
+        sent = []
+
+        class Reply:
+            status = 201
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+        W._open = lambda req, timeout: sent.append(req) or Reply()
+        news = []
+        for n in (3, 3, 5, 2):                     # 3 taps, nothing new, 2 more, then a restart and 2 more
+            state = self.store.load()
+            news.append(F.photo_hearts(state, {"photo": pid, "photo_hearts": n}))
+            self.store.save(state)
+        self.assertEqual([x and x[1:] for x in news], [(3, pid), None, (5, pid), (7, pid)])
+        self.assertIsNone(F.photo_hearts(self.store.load(), {"photo": pid + 1, "photo_hearts": 9}))   # an old photo's
+        self.mac.RequestHandlerClass.fam.notify_hearts(news[-1], background=False)
+        req = sent[-1]
+        self.assertEqual((req.full_url, req.get_header("Content-encoding"), req.get_header("Ttl")),
+                         (sub["endpoint"], "aes128gcm", "86400"))
+        jwt = req.get_header("Authorization").split("t=")[1].split(",")[0]
+        claims = json.loads(W.unb64u(jwt.split(".")[1]))
+        self.assertEqual((claims["aud"], claims["sub"]), ("https://fcm.googleapis.com", "https://" + self.HOST))
+        self.assertTrue(time.time() < claims["exp"] <= time.time() + 3600)
+        from cryptography.hazmat.primitives import hashes
+        from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
+        sig = W.unb64u(jwt.split(".")[2])
+        self.vapid.public_key().verify(encode_dss_signature(int.from_bytes(sig[:32], "big"), int.from_bytes(sig[32:], "big")),
+                                       ".".join(jwt.split(".")[:2]).encode(), ec.ECDSA(hashes.SHA256()))
+        self.assertEqual(json.loads(decrypt(req.data, phone, auth)),   # what the phone shows
+                         {"title": "🦄 Unicorn", "body": "Fotoğrafınıza 7 kalp geldi ❤️", "tag": f"photo-{pid}"})
+        self.assertEqual(json.loads(self.req("GET", "/api/state", cookie=ck)[2])["photo_hearts"], 7)
+        Reply.status = 410                          # the phone unsubscribed: forgotten
+        W._open = lambda req, timeout: (_ for _ in ()).throw(urllib.error.HTTPError(req.full_url, 410, "Gone", {}, io.BytesIO()))
+        self.mac.RequestHandlerClass.fam.notify_hearts(news[-1], background=False)
+        self.assertIsNone(self.store.load()["family"]["devices"][0]["push"])
 
     def test_chunked_bodies_as_a_tunnel_may_send_them(self):
         ck = self.paired()

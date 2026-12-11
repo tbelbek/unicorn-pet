@@ -359,6 +359,7 @@ void Game::photo_arrived(u16 id, const u16* px) {
     photo = px;
     photo_id = id;
     photo_seen = photo_open = 0;
+    photo_hearts = 0;
     dirty = 1;
     if (scene == SC_HOME && screen_on && !bedtime() && !party) cue(SFX_KNOCK);
 }
@@ -1811,8 +1812,14 @@ void Game::input(int type, int x, int y) {
         go(SC_HOME);
         [[fallthrough]];
     case SC_HOME:
-        if (photo_open) {                  // any touch or button puts the photo away
-            if (type == IN_TOUCH || type == IN_SELECT || type == IN_NEXT) { photo_open = 0; dirty = 1; cue(SFX_TAP); }
+        if (photo_open) {                  // a tap sends a heart to the parents; a button puts the photo away
+            if (type == IN_TOUCH && since(photo_opened) >= 300) {   // (not the tap that opened it)
+                if (photo_hearts < PHOTO_HEARTS_MAX) photo_hearts++;
+                burst(P_HEART, x, y, 3);
+                photo_at = stamp();        // it stays open while she taps
+                cue(SFX_POP);
+                dirty = 1;
+            } else if (type == IN_SELECT || type == IN_NEXT) { photo_open = 0; dirty = 1; cue(SFX_TAP); }
             break;
         }
         if (play_ms >= play_limit_ms()) { if (bedtime()) doze(true); else start_leave(); break; }   // time's up
@@ -1845,7 +1852,7 @@ void Game::input(int type, int x, int y) {
                 dirty = 1;
             } else if (mail_at(x, y) == MAIL_PHOTO) {
                 photo_open = photo_seen = 1;   // the listener hears it with the next status
-                photo_at = stamp();
+                photo_at = photo_opened = stamp();
                 cue(SFX_CHEER);
                 dirty = 1;
             } else if (mail_at(x, y) == MAIL_VOICE) {

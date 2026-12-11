@@ -35,6 +35,7 @@ struct Snap {                              // the core's state for /v1/status, r
     u16 msg_have, msg_played;              // the voice message whose audio she holds, the one she listened to (0 none)
     u16 hearts_have, hearts_seen;          // the hearts she holds, the ones she opened (0 none)
     u16 photo_have, photo_seen;            // the photo she holds, the one she opened (0 none)
+    u16 photo_hearts;                      // her taps on it (settled, like love: one report per burst)
     bool plugged, valid;
 };
 struct Result { uint8_t kind, answer; uint32_t present; uint32_t rev; Settings page; SyncMark mark; };
@@ -290,6 +291,7 @@ static String status_json(const Snap& sn, const Settings& st, u32 rev) {
     doc["custom"] = cv;                    // custom.bin's version (0 none): also tells the listener this toy takes one
     doc["photo"] = sn.photo_have;          // the listener offers its photo when this differs
     if (sn.photo_seen) doc["photo_seen"] = sn.photo_seen;
+    if (sn.photo_have) doc["photo_hearts"] = sn.photo_hearts;   // the listener tells the parents' phones
     if (sn.love >= 0) doc["love"] = sn.love;   // the listener sends new presses to the parents' Telegram
     doc["battery"] = sn.battery; doc["plugged"] = sn.plugged; doc["fw"] = sn.fw; doc["update"] = sn.update;
     JsonObject day = doc["day"].to<JsonObject>();
@@ -461,11 +463,13 @@ static void drop_link() {                  // under `talk`: the clock task may b
     xSemaphoreGive(talk);
 }
 
-// The love button: a burst of presses is reported once, 20 s after the last press, with one try at the
-// network (the next status carries the total anyway); while it waits the toy does not light-sleep.
+// The love button and the hearts on the parents' photo: a burst of presses is reported once, 20 s after the
+// last press, with one try at the network (the next status carries the total anyway); while it waits the toy
+// does not light-sleep.
 enum { LOVE_QUIET_MS = 20000 };
 static volatile bool love_job;
-static int love_live = -1;
+static int love_live = -1, ph_live;
+static u16 ph_id;
 static uint32_t love_at;
 
 static void net_task(void*) {
@@ -600,6 +604,8 @@ void net_poll(Game& g, uint32_t now) {
         snap.hearts_have = g.hearts_id;
         snap.hearts_seen = g.hearts_seen ? g.hearts_id : 0;
         snap.photo_have = g.photo ? g.photo_id : 0;
+        if (snap.photo_have != ph_id) { ph_id = snap.photo_have; ph_live = g.photo_hearts; snap.photo_hearts = (u16)ph_live; }
+                                           // (a new photo: its count, never the last one's under its id)
         snap.photo_seen = g.photo && g.photo_seen ? g.photo_id : 0;
         if (love_live < 0) { love_live = g.s.love; snap.love = love_live; }   // at boot: settled, nothing to tell
         snap.valid = true;
@@ -607,10 +613,12 @@ void net_poll(Game& g, uint32_t now) {
         xSemaphoreGive(mx);
     }
     if (love_live >= 0 && g.s.love != love_live) { love_live = g.s.love; love_at = now ? now : 1; }
+    if (g.photo_hearts != ph_live) { ph_live = g.photo_hearts; love_at = now ? now : 1; }
     if (love_at && now - love_at >= LOVE_QUIET_MS) {   // the burst is over: settle it and report once
         love_at = 0;
         xSemaphoreTake(mx, portMAX_DELAY);
         snap.love = love_live;
+        snap.photo_hearts = (u16)ph_live;
         xSemaphoreGive(mx);
         love_job = true;
         if (task) xTaskNotifyGive(task);

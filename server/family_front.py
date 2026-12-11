@@ -39,7 +39,8 @@ RATE_N, RATE_S = 60, 600         # actions per phone (and pairing tries per addr
 AUDIO_TYPES = {"audio/webm": "matroska", "audio/ogg": "ogg", "audio/mp4": "mov", "audio/x-m4a": "mov",
                "audio/aac": "mov", "video/mp4": "mov", "video/webm": "matroska"}
 STATIC = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
-          "/app.css": ("app.css", "text/css"), "/icon.svg": ("icon.svg", "image/svg+xml")}
+          "/app.css": ("app.css", "text/css"), "/icon.svg": ("icon.svg", "image/svg+xml"),
+          "/sw.js": ("sw.js", "text/javascript"), "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json")}
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; "
        "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'")
 
@@ -188,7 +189,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, {"ok": True}, headers=[(
                 "Set-Cookie", f"{COOKIE}={obj['token']}; Path=/; Max-Age={TOKEN_S}; Secure; HttpOnly; SameSite=Lax")])
         op = {"/api/heart": "heart", "/api/voice": "voice", "/api/photo": "photo", "/api/forget": "forget",
-              "/api/settings": "settings", "/api/routines": "routines"}.get(path)
+              "/api/settings": "settings", "/api/routines": "routines", "/api/push": "push"}.get(path)
         if not op:
             return self.refuse(404, "not found")
         t = self.token()

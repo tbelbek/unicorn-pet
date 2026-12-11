@@ -101,7 +101,7 @@ tour: out
 
 # The home listener's pure-Python parts (yes/no rules, WAV + voice checks, HTTP with a fake Whisper).
 listener:
-	cd ../server && python3 -W ignore::ResourceWarning -m unittest -q test_listener
+	cd ../server && uv run --quiet --with cryptography python -W ignore::ResourceWarning -m unittest -q test_listener
 
 all: test monkey tz ota http vad release i18n portal assets voice emu wasm listener
 

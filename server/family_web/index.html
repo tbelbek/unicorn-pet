@@ -8,6 +8,7 @@
 <title>Unicorn</title>
 <link rel="icon" href="/icon.svg">
 <link rel="apple-touch-icon" href="/icon.svg">
+<link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
 <link rel="stylesheet" href="/app.css">
 <script src="/app.js" defer></script>
 </head>
@@ -47,6 +48,8 @@
       <canvas id="preview" width="368" height="448" hidden></canvas>
       <button id="sendphoto" hidden>Gönder</button>
       <p id="photostate" class="state"></p>
+      <button id="notify" class="soft" hidden>🔔 Kalp gelince bana haber ver</button>
+      <p id="notifyhint" class="hint" hidden></p>
     </div>
 
     <p id="toy" class="hint"></p>

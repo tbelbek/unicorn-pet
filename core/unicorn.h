@@ -253,7 +253,8 @@ enum {
 // home: what the parents sent, a column top right (the shown ones from the top, in Mail order)
 enum Mail { MAIL_VOICE, MAIL_HEARTS, MAIL_PHOTO, MAIL_COUNT };
 enum { MAIL_X0 = 282, MAIL_X1 = 360, MAIL_Y0 = 98, MAIL_H = 66, HEART_RAIN_MAX = 60 };
-enum { PHOTO_MS = 30000, PHOTO_ID_MAX = 0x7FFF };   // a photo from the parents: open on the whole screen this long
+enum { PHOTO_MS = 30000, PHOTO_ID_MAX = 0x7FFF, PHOTO_HEARTS_MAX = 9999 };   // a photo from the parents: open on the
+    // whole screen this long after the last tap
 enum { MSG_ID_MAX = 0x7FFF, MSG_PLAYED = 0x8000 };   // Save::msg_id
 struct Save {
     u8 version, character, hatched, muted;
@@ -456,7 +457,8 @@ struct Game {
     const u16* photo;                     // the parents' photo, SCREEN_W x SCREEN_H RGB565 (the platform's; null: none)
     u16 photo_id;                         // its id from the listener (RAM only: fetched again after a restart)
     u8 photo_seen, photo_open;            // she opened it; it fills the screen now (home only)
-    u32 photo_at;                         // stamp() when it was opened
+    u16 photo_hearts;                     // taps on it while open: a heart each (the listener tells the parents)
+    u32 photo_at, photo_opened;           // stamp() of its last tap (or opening), and of its opening
     u8 polling, poll_fails, poll_lit;     // a battery sync is under way (Link); tries in a row that did not sync;
                                           // screen_on at the last check_poll (its lighting up)
     u32 poll_at;                          // stamp() of the last battery sync try (0: none yet)
