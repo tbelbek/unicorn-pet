@@ -23,7 +23,8 @@ async function call(method, path, body, type) {
   if (r.status === 429) throw new Error("Çok hızlı! Biraz bekleyin.");
   if (r.status === 502 || r.status === 503 || r.status === 530) throw new Error("Ev bilgisayarı şu an kapalı.");
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(j.error === "code" ? "Kod yanlış ya da süresi geçmiş." : "Olmadı (" + r.status + ").");
+  if (!r.ok) throw new Error(j.error === "code" ? "Kod yanlış ya da süresi geçmiş."
+                           : r.status === 400 && j.error ? "Geçersiz: " + j.error : "Olmadı (" + r.status + ").");
   return j;
 }
 const post = (path, obj) => call("POST", path, JSON.stringify(obj), "application/json");
@@ -31,6 +32,8 @@ const post = (path, obj) => call("POST", path, JSON.stringify(obj), "application
 function show(paired) {
   $("pair").hidden = paired;
   $("app").hidden = !paired;
+  $("gear").hidden = !paired;
+  $("settings").hidden = true;
 }
 
 function ago(t) {
@@ -151,6 +154,54 @@ $("sendphoto").addEventListener("click", async () => {
     refresh();
   } catch (err) { flash(err.message); }
   $("sendphoto").disabled = false;
+});
+
+// -- settings: the parent page's Oyuncak and Rutinler (its Günlük and TV stay at home)
+const el = (tag, props) => Object.assign(document.createElement(tag), props);
+const FIELDS = ["lang", "volume", "brightness", "play_min", "break_min", "kid_bday", "wake_weekday", "wake_weekend", "bedtime"];
+const CHECKS = ["calm", "shake", "routines", "holiday"];
+function closeSettings() { $("settings").hidden = true; $("app").hidden = false; $("gear").hidden = false; }
+$("back").addEventListener("click", (e) => { e.preventDefault(); closeSettings(); });
+$("gear").addEventListener("click", async () => {
+  let d;
+  try { d = await call("GET", "/api/settings"); } catch (err) { return flash(err.message); }
+  const f = $("setform").elements, s = d.settings;
+  f.lang.replaceChildren(...d.langs.map((l) => new Option(l.toUpperCase(), l)));
+  for (const k of FIELDS) f[k].value = s[k];
+  for (const k of CHECKS) f[k].checked = s[k];
+  $("questions").replaceChildren(...d.questions.map(([k, label]) => {
+    const row = el("label", { className: "row", textContent: label });
+    row.append(el("input", { type: "checkbox", checked: s.questions[k] !== false }));
+    row.lastChild.dataset.q = k;
+    return row;
+  }));
+  const rs = s.holiday_ranges.slice();
+  while (rs.length < d.hol_max) rs.push(["", ""]);
+  $("ranges").replaceChildren(...rs.map(([a, b]) => {
+    const row = el("div", { className: "range" });
+    row.append(el("input", { type: "date", value: a }), el("input", { type: "date", value: b }));
+    return row;
+  }));
+  $("pending").textContent = d.pending ? "Son değişiklik oyuncağa henüz ulaşmadı; bir sonraki bağlanışında alır."
+                                       : "Oyuncak güncel ✓";
+  $("app").hidden = $("gear").hidden = true;
+  $("settings").hidden = false;
+  scrollTo(0, 0);
+});
+$("setform").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = $("setform").elements;
+  const ranges = [...$("ranges").children].map((r) => [...r.children].map((i) => i.value)).filter(([a, b]) => a || b);
+  if (ranges.some(([a, b]) => !a || !b || a > b)) return flash("Tatil: iki tarih de gerekli, başlangıç bitişten önce.");
+  const patch = { holiday_ranges: ranges, questions: Object.fromEntries(
+    [...$("questions").querySelectorAll("input")].map((c) => [c.dataset.q, c.checked])) };
+  for (const k of FIELDS) patch[k] = ["volume", "brightness", "play_min", "break_min"].includes(k) ? Number(f[k].value) : f[k].value;
+  for (const k of CHECKS) patch[k] = f[k].checked;
+  try {
+    await post("/api/settings", patch);
+    flash("Kaydedildi ✓ Oyuncak bir sonraki bağlanışında alır.");
+    closeSettings();
+  } catch (err) { flash(err.message); }
 });
 
 refresh().then(() => { if ($("app").hidden) show(false); });

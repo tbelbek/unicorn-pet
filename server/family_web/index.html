@@ -13,7 +13,7 @@
 </head>
 <body>
 <main>
-  <h1>🦄 Unicorn</h1>
+  <h1>🦄 Unicorn <button id="gear" class="gear" aria-label="Ayarlar" hidden>⚙️</button></h1>
 
   <section id="pair" hidden>
     <p>Bu telefonu bir kez eşleştirin. Kodu oyuncağın sayfasındaki <b>Oyuncak</b> sekmesi verir
@@ -51,6 +51,41 @@
 
     <p id="toy" class="hint"></p>
     <p class="hint"><span id="me"></span> · <a href="#" id="forget">bu telefonu çıkar</a></p>
+  </section>
+
+  <section id="settings" hidden>
+    <p><a href="#" id="back">‹ Geri</a></p>
+    <p id="pending" class="hint"></p>
+    <form id="setform">
+      <div class="card">
+        <h2>🦄 Oyuncak</h2>
+        <label class="row">Dil <select name="lang"></select></label>
+        <label class="row">Ses <select name="volume"><option value="0">Normal</option><option value="1">Kısık</option>
+          <option value="2">Kapalı</option></select></label>
+        <label class="row">Parlaklık <input type="range" name="brightness" min="1" max="255"></label>
+        <label class="row">Oyun süresi (dk) <input type="number" name="play_min" min="1" max="240" inputmode="numeric"></label>
+        <label class="row">Mola (dk) <input type="number" name="break_min" min="1" max="240" inputmode="numeric"></label>
+        <label class="row">Çocuğun doğum günü <input type="date" name="kid_bday"></label>
+        <label class="row">Sakin mod <input type="checkbox" name="calm"></label>
+        <label class="row">Sallama <input type="checkbox" name="shake"></label>
+      </div>
+      <div class="card">
+        <h2>☀️ Rutinler</h2>
+        <label class="row">Rutin soruları açık <input type="checkbox" name="routines"></label>
+        <label class="row">Hafta içi uyanma <input type="time" name="wake_weekday"></label>
+        <label class="row">Hafta sonu uyanma <input type="time" name="wake_weekend"></label>
+        <label class="row">Yatma saati <input type="time" name="bedtime"></label>
+        <h2>Sorular</h2>
+        <div id="questions"></div>
+      </div>
+      <div class="card">
+        <h2>🏖️ Tatil</h2>
+        <label class="row">Tatil modu (okul soruları sorulmaz) <input type="checkbox" name="holiday"></label>
+        <p class="hint">Tatil aralıkları (başlangıç – bitiş); boş bırakılan satır silinir.</p>
+        <div id="ranges"></div>
+      </div>
+      <button class="big">Kaydet</button>
+    </form>
   </section>
 
   <p id="flash" role="status"></p>

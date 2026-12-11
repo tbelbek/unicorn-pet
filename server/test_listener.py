@@ -936,6 +936,25 @@ class FamilyPage(unittest.TestCase):
         self.assertEqual(self.req("POST", "/api/voice", b"junk", ctype="audio/mp4", cookie=ck)[0], 422)
         self.assertEqual(self.store.load()["voice"]["msg"]["id"], mid)
 
+    def test_settings_from_the_phone(self):
+        ck = self.paired()
+        self.store.save({**self.store.load(), **{k: v for k, v in P.new_state().items() if k not in self.store.load()}})
+        st, _, body = self.req("GET", "/api/settings", cookie=ck)
+        self.assertEqual(st, 200)
+        d = json.loads(body)
+        self.assertEqual(set(d["settings"]), set(F.SETTINGS))
+        self.assertNotIn("tv_test", d["settings"])                 # the TV test stays on the home page
+        rev = self.store.load()["rev"]
+        self.assertEqual(self.req("POST", "/api/settings", {"bedtime": "20:15", "volume": 1}, cookie=ck)[0], 200)
+        st = self.store.load()
+        self.assertEqual((st["settings"]["bedtime"], st["settings"]["volume"], st["rev"]), ("20:15", 1, rev + 1))
+        self.assertTrue(json.loads(self.req("GET", "/api/settings", cookie=ck)[2])["pending"])
+        for bad in ({"bedtime": "25:00"}, {"tv_test": True}, {"volume": "1"}, [1], {"holiday_ranges": [["2026-01-05", "2026-01-01"]]}):
+            self.assertEqual(self.req("POST", "/api/settings", bad, cookie=ck)[0], 400, bad)
+        self.assertEqual(self.store.load()["rev"], rev + 1)        # none of them saved
+        self.assertEqual(self.req("POST", "/api/settings", {"volume": 2}, cookie=ck, origin=False)[0], 403)
+        self.assertEqual(self.req("GET", "/api/settings")[0], 401)
+
     def test_chunked_bodies_as_a_tunnel_may_send_them(self):
         ck = self.paired()
         c = http.client.HTTPConnection("127.0.0.1", self.srv.server_address[1], timeout=10)

@@ -25,3 +25,13 @@ form button { width: 100%; }
          padding: 10px 16px; border-radius: 12px; opacity: 0; transition: opacity .3s; pointer-events: none; }
 #flash.show { opacity: 1; }
 a { color: #8a6b8f; }
+h1 { position: relative; }
+.gear { position: absolute; right: 0; top: 50%; transform: translateY(-50%); background: none; font-size: .8em; padding: 6px; }
+.row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 0;
+       border-bottom: 1px solid #fbe3ef; }
+.row input, .row select { width: auto; margin: 0; }
+.row input[type=range] { flex: 1; max-width: 55%; }
+.row input[type=checkbox] { width: 24px; height: 24px; accent-color: var(--pink); }
+.range { display: flex; gap: 8px; margin-bottom: 8px; }
+.range input { margin: 0; min-width: 0; flex: 1; }
+#settings .big { margin-bottom: 20px; }

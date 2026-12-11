@@ -165,6 +165,11 @@ outside them a request with the cookie still passes (the front checks it), pairi
 | POST | `/api/voice` | the page's own recording (audio/webm, audio/mp4, audio/ogg; ≤ 2 MB) | `{"ok", "id"}`; 422 unreadable |
 | POST | `/api/photo` | `image/jpeg` ≤ 1 MB, ≤ 2 MP (the page crops it to 368×448 first) | `{"ok", "id"}`; 422 unreadable |
 | POST | `/api/forget` | — | this phone unpaired |
+| GET | `/api/settings` | cookie | the parent page's Oyuncak and Rutinler settings, `pending` (not yet on the toy), labels |
+| POST | `/api/settings` | a patch of those keys | saved as from the parent page (same checks; 400 on a bad value) |
+
+Any paired phone may change the settings (the parents' choice). The journal (her recorded answers) and the TV
+test stay on the home page only.
 
 The Mac side's routes are family.py's docstring: the same actions with `X-Family-Key`, and the phone's token in
 `X-Family-Device`.

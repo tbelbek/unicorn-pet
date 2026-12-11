@@ -163,11 +163,11 @@ class Handler(BaseHTTPRequestHandler):
         if path in STATIC:
             name, ctype = STATIC[path]
             return self.send(200, body=(WEB / name).read_bytes(), ctype=ctype)
-        if path == "/api/state":
+        if path in ("/api/state", "/api/settings"):
             t = self.token()
             if not t:
                 return self.send(401, {"error": "pair"})
-            return self.relay(*self.front.ask("GET", "state", t))
+            return self.relay(*self.front.ask("GET", path[5:], t))
         self.send(404, {"error": "not found"})
 
     def do_POST(self):
@@ -187,7 +187,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.relay(code, obj)
             return self.send(200, {"ok": True}, headers=[(
                 "Set-Cookie", f"{COOKIE}={obj['token']}; Path=/; Max-Age={TOKEN_S}; Secure; HttpOnly; SameSite=Lax")])
-        op = {"/api/heart": "heart", "/api/voice": "voice", "/api/photo": "photo", "/api/forget": "forget"}.get(path)
+        op = {"/api/heart": "heart", "/api/voice": "voice", "/api/photo": "photo", "/api/forget": "forget",
+              "/api/settings": "settings"}.get(path)
         if not op:
             return self.refuse(404, "not found")
         t = self.token()
@@ -200,7 +201,7 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True
             self.note(code)
             return self.relay(code, who)
-        headers, limit, timeout = {"Content-Type": "application/json"}, SMALL_MAX, 15
+        headers, limit, timeout = {"Content-Type": "application/json"}, SMALL_MAX * (4 if op == "settings" else 1), 15
         if op == "voice":
             fmt = AUDIO_TYPES.get(self.headers.get("Content-Type", "").split(";")[0].strip().lower())
             if not fmt:

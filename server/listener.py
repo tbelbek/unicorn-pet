@@ -535,7 +535,7 @@ class Handler(BaseHTTPRequestHandler):
                     self.send(404, {"error": "no such message"})
                 else:
                     self.send(200, body=data, ctype="audio/x-unicorn-pack")
-        elif path in ("/family/who", "/family/state"):
+        elif path in ("/family/who", "/family/state", "/family/settings"):
             self.fam.route(self, path[8:])
         elif path == "/v1/photo":
             if self.authorised():
@@ -589,7 +589,8 @@ class Handler(BaseHTTPRequestHandler):
                  "/voice/forget": self.voice_forget}[path]()
             return
         if path.startswith("/family/"):     # the family page's front, from the home server (family.py)
-            return self.fam.route(self, path[8:]) if path[8:] in ("pair", "heart", "voice", "photo", "forget") \
+            return self.fam.route(self, path[8:]) if path[8:] in ("pair", "heart", "voice", "photo", "forget",
+                                                                         "settings") \
                 else self.send(404, {"error": "not found"})
         if path == "/v1/status":
             if self.authorised() and (b := self.body(64_000)) is not None:

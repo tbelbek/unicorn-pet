@@ -9,6 +9,7 @@ token. Everything that needs this Mac's state is here: the one-time pairing code
 Routes (POST unless noted; all need X-Family-Key; all but pair need X-Family-Device: <the phone's token>):
   pair {code, label} -> {token} | 401     GET who -> {label}      GET state -> what the page shows
   heart {n}    voice (body: the recording, X-Audio-Type: demuxer)    photo (body: JPEG)    forget
+  GET settings -> the parent page's settings (Oyuncak, Rutinler)    settings {patch} -> saved as from the parent page
 """
 import hashlib
 import hmac
@@ -20,6 +21,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+import parent
 import voicebot
 
 LABEL_MAX = 24
@@ -29,6 +31,8 @@ PHOTO_W, PHOTO_H = 368, 448      # core/unicorn.h SCREEN_W x SCREEN_H
 PHOTO_BYTES = PHOTO_W * PHOTO_H * 2
 MAX_PIXELS = 2_000_000           # a JPEG claiming more is refused before ffmpeg allocates for it
 DEMUXERS = ("matroska", "ogg", "mov")
+SETTINGS = ("lang", "volume", "brightness", "play_min", "break_min", "calm", "shake", "kid_bday",   # not the TV test:
+            "routines", "questions", "wake_weekday", "wake_weekend", "bedtime", "holiday", "holiday_ranges")  # home only
 T_NEW_WEB = "📱 Aile sayfasına yeni bir telefon eklendi: {label}. Siz değilseniz oyuncağın sayfasından çıkarın."
 
 
@@ -156,6 +160,29 @@ class Family:
             return h.send(200, {"label": who["label"]})
         if op == "state":
             return h.send(200, {"label": who["label"], **self.summary()})
+        if op == "settings" and h.command == "GET":
+            with self.store.lock:
+                st = self.store.load()
+            return h.send(200, {"settings": {k: st["settings"][k] for k in SETTINGS},
+                                "pending": st["toy"].get("rev") != st["rev"],
+                                "seen": seen_epoch(st["toy"].get("last_seen")), "langs": parent.LANGS,
+                                "questions": [[k, parent._qlabel(k)] for k in parent.QKEYS], "hol_max": parent.HOL_MAX})
+        if op == "settings":
+            raw = h.body(8000)
+            if raw is None:
+                return
+            try:
+                patch = json.loads(raw)
+                if not isinstance(patch, dict) or not set(patch) <= set(SETTINGS):
+                    raise ValueError("unknown setting")
+                with self.store.lock:
+                    st = self.store.load()
+                    if parent.page_change(st, patch):
+                        self.store.save(st)
+            except ValueError as e:
+                return h.send(400, {"error": str(e)})
+            log(f"settings from {who['label']}: {', '.join(sorted(patch))}")
+            return h.send(200, {"ok": True})
         if op == "forget":
             forget(self.store, who["h"])
             log(f"a phone unpaired itself: {who['label']}")
