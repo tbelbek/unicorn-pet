@@ -56,6 +56,21 @@
   <section id="settings" hidden>
     <p><a href="#" id="back">‹ Geri</a></p>
     <p id="pending" class="hint"></p>
+    <div class="card" id="mine">
+      <h2>📝 Kendi rutinlerimiz</h2>
+      <p class="hint">Yazdığınız soruyu unicorn kendi sesiyle sorar; evet ya da hayır cevabı bekler.</p>
+      <div id="customs"></div>
+      <button type="button" id="addcustom">+ Rutin ekle</button>
+      <form id="customform" hidden>
+        <input name="text" maxlength="80" placeholder="Örn. Ödevini yaptın mı?" required>
+        <label class="row">Ne zaman <select name="when"><option value="am">Sabah (uyanınca)</option>
+          <option value="pm">Akşam (yatmadan önce)</option><option value="at">Belli bir saatte</option></select></label>
+        <label class="row" id="custom_at">Saat <input type="time" name="at" value="17:00"></label>
+        <label class="row">Günler <select name="days"><option value="all">Her gün</option>
+          <option value="school">Okul günleri</option><option value="free">Hafta sonu ve tatil</option></select></label>
+        <div class="range"><button>Kaydet</button><button type="button" id="cancelcustom" class="soft">Vazgeç</button></div>
+      </form>
+    </div>
     <form id="setform">
       <div class="card">
         <h2>🦄 Oyuncak</h2>

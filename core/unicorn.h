@@ -294,7 +294,7 @@ struct Save {
     u16 stars;                //      (v10's spare): every star she ever got, routine or sums: they unlock accessories
     u32 r_asked, r_done;      // v10: questions asked today (bit per Question), finished (no re-ask; bit Q_COUNT:
     u32 q_off;                //      the morning hello), and switched off by the parent
-    u16 r_ans_x[Q_COUNT - Q_HAPPY - 1];   // today's answers to the questions after Q_HAPPY
+    u16 r_ans_x[Q_C1 - Q_HAPPY - 1];      // today's answers to the questions after Q_HAPPY (not the parents' own)
     u16 suggest_day;          //      local day of the last suggestion (one a day at most)
     u16 chat_days[2];         //      local days of the last two "how are you"s, newest first
     u8 away_act;              //      what she went off to do (Activity): her break shows it
@@ -306,13 +306,24 @@ struct Save {
     u16 kid_bday;             // v12: the child's birthday from the parent page, kid_date() packed (0 = none)
     u16 msg_id;               //      the parents' voice message she holds (1..MSG_ID_MAX, from the listener), MSG_PLAYED
                               //      once she listened to it; 0 = none (v12's spare: no new version)
+    u16 r_ans_c[C_SLOTS];     // v13: today's answers to the parents' own routines Q_C1.. (r_done's hello: bit 20 -> 28)
     u32 check;                // FNV-1a over everything above
 };
-enum { SAVE_VERSION = 12, SAVE_SIZE = sizeof(Save), SAVE_V1_SIZE = 24, SAVE_V2_SIZE = 28, SAVE_V3_SIZE = 32,
+enum { SAVE_VERSION = 13, SAVE_SIZE = sizeof(Save), SAVE_V1_SIZE = 24, SAVE_V2_SIZE = 28, SAVE_V3_SIZE = 32,
        SAVE_V4_SIZE = 40, SAVE_V5_SIZE = 40, SAVE_V6_SIZE = 52, SAVE_V7_SIZE = 56, SAVE_V8_SIZE = 128,
-       SAVE_V9_SIZE = 136, SAVE_V10_SIZE = 172, SAVE_V11_SIZE = 176, BIRTH_CHOSEN = 1, HOL_MAX = 4 };
-static_assert(sizeof(Save) == 180, "the save layout is stored: change it only with a new version");
-static_assert(Q_BATH == 11 && Q_HAPPY == 12 && Q_COUNT <= 31, "the save's bits: Q_BATH, then Q_HAPPY, then the newer ones");
+       SAVE_V9_SIZE = 136, SAVE_V10_SIZE = 172, SAVE_V11_SIZE = 176, SAVE_V12_SIZE = 180, BIRTH_CHOSEN = 1, HOL_MAX = 4 };
+static_assert(sizeof(Save) == 196, "the save layout is stored: change it only with a new version");
+static_assert(Q_BATH == 11 && Q_HAPPY == 12 && Q_C1 == 20 && Q_COUNT == Q_C1 + C_SLOTS && Q_COUNT <= 31,
+              "the save's bits: Q_BATH, Q_HAPPY, the newer ones, then the parents' own");
+// A routine of the parents' own (custom.bin, from the family page): when 0 = an empty slot, else QW_AM, QW_PM or
+// QW_AT + 1; days a QDays; at the minute for QW_AT; ver changes with its words (a new routine: today starts afresh).
+struct Custom { u8 when, days; u16 at, ver; };
+// custom.bin (server/custom.py): "UCR1", u16 ver (never 0), u16 C_SLOTS, C_SLOTS x (u8 when, u8 days, u16 at, u16 ver,
+// u16 0), then a UPO1 pack of C_CLIPS clips (C_YES.., C_NO.., C_ASK + 10 * slot..). False: not one. A slot whose
+// clips do not all check out comes back empty (*t), so she never asks what she cannot say.
+enum { CUSTOM_HEAD = 8 + C_SLOTS * 8, CUSTOM_MAX = 1024 * 1024 };
+bool custom_pack(const u8* bin, u32 len, Custom* t, u16* ver, const u8** pack, u32* plen);
+static const u32 Q_BUILTIN = (1u << Q_C1) - 1;   // the questions the settings switch on and off (not the parents' own)
 enum Activity { ACT_NONE, ACT_COLOR, ACT_LEGO, ACT_READ, ACT_DOLLS, ACT_COUNT };   // Save::away_act
 inline bool q_open(int q) { return Q_KIND[q] == QK_OPEN; }
 inline bool q_star(int q) { return Q_STARS >> q & 1; }
@@ -475,6 +486,8 @@ struct Game {
     u32 greet_end;
     // daily routine (RAM; what must survive a power cut is in Save)
     u8 has_routines, has_names;           // the platform found routines_tr.bin / voice_name.bin
+    u8 has_custom;                        // and custom.bin (its clips are R_CLIPS + i): custom[] is its table
+    Custom custom[C_SLOTS];
     u8 r_q, r_stage, r_back, r_was_dark;  // the question on screen, its stage, where she came from
     u8 listen_req, listen_kind, listen_q, r_sel;   // F_LISTEN: what the platform should do; button cursor
     u16 rclip;                            // a routine clip to say (index + 1), 0 = none
@@ -609,6 +622,7 @@ struct Game {
     // daily routine, platform -> core: listening began; the answer (Answer); a TV-test level check
     void listen_started();
     void listen_result(int answer);
+    void set_custom(const Custom* table);        // custom.bin's table (null: none); a reworded routine starts afresh
     void level_result(int db, int loud_pct);     // dBFS (-90..0) and the share of loud frames, 0..100
     bool routines_on() const { return has_routines && !(s.opts & OPT_NO_ROUTINES); }
     bool holiday() const;                        // holiday mode, or today is in a page's holiday range
@@ -629,9 +643,12 @@ struct Game {
     void apply_settings(u32 rev, const Settings& page, u32 present);
     SyncMark sync_mark() const;
     void settings_synced(const SyncMark& sent);
-    void bench_ask(int q) { if (q >= 0 && q < Q_COUNT && has_routines) ask(q); }   // the board's bench console
+    void bench_ask(int q) {                // the board's bench console (a parents' own one only with its clips)
+        if (q >= 0 && q < Q_COUNT && has_routines && (q < Q_C1 || (has_custom && custom[q - Q_C1].when))) ask(q);
+    }
     u16& ans_slot(int q) {                  // where today's answer to q is kept (the save grew around its slots)
-        return q == Q_BATH ? s.r_ans_bath : q > Q_HAPPY ? s.r_ans_x[q - Q_HAPPY - 1] : s.r_ans[q == Q_HAPPY ? 11 : q];
+        return q == Q_BATH ? s.r_ans_bath : q >= Q_C1 ? s.r_ans_c[q - Q_C1] : q > Q_HAPPY ? s.r_ans_x[q - Q_HAPPY - 1]
+             : s.r_ans[q == Q_HAPPY ? 11 : q];
     }
     u16 ans(int q) const { return const_cast<Game*>(this)->ans_slot(q); }
     void set_ans(int q, u16 v) { ans_slot(q) = v; }

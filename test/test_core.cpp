@@ -2578,7 +2578,7 @@ TEST(warm_reunion_after_a_long_gap) {
 }
 
 TEST(save_layout_v6) {
-    EQ(SAVE_SIZE, 180);
+    EQ(SAVE_SIZE, 196);
     Save s;
     EQ((int)((u8*)&s.memory_day - (u8*)&s), 36);   // older fields keep their place
     EQ((int)((u8*)&s.bed10 - (u8*)&s), 47);        // v7's bedtime sits in v6's (zero) pad byte
@@ -2588,7 +2588,8 @@ TEST(save_layout_v6) {
     EQ((int)((u8*)&s.r_asked - (u8*)&s), 132);     // v10's 32-bit masks after v9's checksum
     EQ((int)((u8*)&s.love - (u8*)&s), 168);        // v11's love count and song day after v10's checksum
     EQ((int)((u8*)&s.kid_bday - (u8*)&s), 172);    // v12's child's birthday after v11's checksum
-    EQ((int)((u8*)&s.check - (u8*)&s), 176);
+    EQ((int)((u8*)&s.r_ans_c - (u8*)&s), 176);     // v13's answers to the parents' own after v12's checksum
+    EQ((int)((u8*)&s.check - (u8*)&s), 192);
     Game g = hatched();                            // a v6 save (52 bytes) loads with the defaults
     g.s.care_days = 20; g.s.party_year = 26;
     u8 buf[SAVE_SIZE];
@@ -3153,6 +3154,52 @@ TEST(her_voice_file_decodes) {                // fw/data/voice.bin: every line i
     static u8 priv[4 << 20];
     if (u32 n = read_file("../fw/personal/voice_name.bin", priv, sizeof priv)) EQ(pack_clips(priv, n, 1, NL_COUNT), NL_COUNT);
     if (u32 n = read_file("../fw/personal/routines_tr.bin", priv, sizeof priv)) EQ(pack_clips(priv, n, 1, R_CLIPS), R_CLIPS);
+}
+
+// custom.bin: the parents' own routines, their table and their clips (built here from one line of voice.bin).
+// A slot whose clips are not all there comes back empty; a wrong header is no pack at all.
+static u32 make_custom(u8* out, const u8* voice, u32 vlen, int broken_slot) {
+    Clip c;
+    CHECK(pack_clip(voice, vlen, 0, 0, &c));
+    u32 head = CUSTOM_HEAD, tab = 8 + C_CLIPS * 8, at = head;
+    auto w16 = [&](u32 o, u32 v) { out[o] = (u8)v; out[o + 1] = (u8)(v >> 8); };
+    auto w32 = [&](u32 o, u32 v) { w16(o, v & 0xFFFF); w16(o + 2, v >> 16); };
+    std::memcpy(out, "UCR1", 4); w16(4, 7); w16(6, C_SLOTS);
+    for (int k = 0; k < C_SLOTS; k++) {
+        u8* e = out + 8 + k * 8;
+        e[0] = k < 3 ? 1 + QW_AT : 0; e[1] = QD_ALL; w16(8 + k * 8 + 2, 600 + k); w16(8 + k * 8 + 4, 1 + k); w16(8 + k * 8 + 6, 0);
+    }
+    std::memcpy(out + at, "UPO1", 4); w16(at + 4, C_CLIPS); w16(at + 6, C_CLIPS);
+    std::memcpy(out + at + tab, c.data, c.len);   // one clip, every entry pointing at it (they may share bytes)
+    for (int i = 0; i < C_CLIPS; i++) {
+        bool bad = broken_slot >= 0 && i == C_ASK + R_VARIANTS * broken_slot + 4;
+        w32(at + 8 + i * 8, bad ? 9 : tab); w32(at + 12 + i * 8, c.len);
+    }
+    return head + tab + c.len;
+}
+TEST(the_parents_own_routines_pack) {
+    static u8 voice[4 << 20], bin[64 << 10];
+    u32 vlen = read_file("../fw/data/voice.bin", voice, sizeof voice);
+    CHECK(vlen > 1000);
+    u32 n = make_custom(bin, voice, vlen, 1);
+    Custom t[C_SLOTS]; u16 ver = 0; const u8* pk = 0; u32 pl = 0;
+    CHECK(custom_pack(bin, n, t, &ver, &pk, &pl));
+    EQ(ver, 7); CHECK(pk == bin + CUSTOM_HEAD); EQ(pl, n - CUSTOM_HEAD);
+    EQ(t[0].when, 1 + QW_AT); EQ(t[0].at, 600); EQ(t[0].ver, 1); EQ(t[2].at, 602);
+    EQ(t[1].when, 0);                          // one of its asks is broken: empty
+    EQ(t[3].when, 0);
+    Clip c;
+    CHECK(pack_clip(pk, pl, 0, Q_ASK[Q_C3] - R_CLIPS + 9, &c)); CHECK(pack_clip(pk, pl, 0, Q_YES[Q_C3] - R_CLIPS, &c));
+    Game g = hatched(); g.has_routines = 1; g.set_custom(t);   // the core takes it as it is
+    EQ(g.custom[2].at, 602); EQ(g.custom[1].when, 0);
+    for (u32 cut = 0; cut < n; cut += 37) CHECK(!custom_pack(bin, cut, t, &ver, &pk, &pl) || cut >= CUSTOM_HEAD + 8);
+    u8 save = bin[2]; bin[2] = 'X'; CHECK(!custom_pack(bin, n, t, &ver, &pk, &pl)); bin[2] = save;
+    bin[4] = bin[5] = 0; CHECK(!custom_pack(bin, n, t, &ver, &pk, &pl));   // version 0: none
+    n = make_custom(bin, voice, vlen, -1);
+    for (u32 cut = CUSTOM_HEAD + 8; cut < n; cut += 211) {   // cut short: whatever is left never reads outside (ASan)
+        if (custom_pack(bin, cut, t, &ver, &pk, &pl)) for (int k = 0; k < C_SLOTS; k++) CHECK(!t[k].when || cut == n);
+    }
+    CHECK(custom_pack(bin, n, t, &ver, &pk, &pl)); EQ(t[1].when, 1 + QW_AT);
 }
 
 // A pack from a swapped SD card can hold anything: no damage may read outside it (ASan watches).
@@ -4173,6 +4220,76 @@ TEST(routine_question_flow) {
     EQ(z.r_stage, RS_REPLY);
 }
 
+// The parents' own routines (custom.bin from the family page): asked at their time with their own clips, a yes
+// gives hearts (no star), a reworded one starts the day afresh, a deleted one ends on screen, and the settings
+// never switch them off. No table or no clips: never asked.
+TEST(routine_parents_own) {
+    Game g = routine_game();
+    g.s.q_off = Q_BUILTIN;                     // only the parents' own
+    Custom t[C_SLOTS] = {};
+    t[2] = {1 + QW_AT, QD_ALL, 17 * 60, 1};
+    t[3] = {1 + QW_PM_LAST, QD_ALL, 0, 1};     // not theirs to pick: empty
+    t[4] = {1 + QW_AT, QD_ALL, 1500, 1};       // no such minute: empty
+    t[5] = {1 + QW_AM, 9, 0, 1};               // no such days: empty
+    g.set_wall(at(2026, 11, 3, 17, 0)); g.tick(100);
+    CHECK(g.scene != SC_ASK);                  // no table: nothing
+    g.set_custom(t);
+    EQ(g.custom[3].when, 0); EQ(g.custom[4].when, 0); EQ(g.custom[5].when, 0);
+    g.has_custom = 0; g.tick(100); CHECK(g.scene != SC_ASK);   // the table without its clips: nothing
+    g.has_custom = 1; g.tick(100);
+    EQ(g.scene, SC_ASK); EQ(g.r_q, Q_C3);
+    int line, clip;
+    g.take_sfx(&line, &clip);
+    CHECK(clip >= R_CLIPS + C_ASK + 20 && clip < R_CLIPS + C_ASK + 30);   // her ask, from custom.bin
+    g.listen_result(ANS_YES);
+    EQ(g.ans(Q_C3) >> 11, ANS_YES); EQ(g.stars_today(), 0); CHECK(g.s.r_done >> Q_C3 & 1);
+    g.take_sfx(&line, &clip);
+    CHECK(clip >= R_CLIPS + C_YES && clip < R_CLIPS + C_YES + R_VARIANTS);
+    run(g, R_REPLY_MS + 200); EQ(g.scene, SC_HOME);
+    g.set_custom(t);                           // the same table again: done stays done
+    CHECK(g.s.r_done >> Q_C3 & 1); EQ(g.ans(Q_C3) >> 11, ANS_YES);
+    Settings off = g.settings();               // the settings know nothing of them
+    EQ(off.v[K_QUESTIONS2] >> (Q_C1 - 16), 0);
+    off.v[K_QUESTIONS] = off.v[K_QUESTIONS2] = 0;
+    g.apply_settings(g.s.cfg_rev + 1, off, 1u << K_QUESTIONS | 1u << K_QUESTIONS2);
+    EQ(g.s.q_off, Q_BUILTIN);
+    t[2].ver = 2; g.set_custom(t);             // reworded: a new routine, asked again today
+    CHECK(!(g.s.r_done >> Q_C3 & 1)); EQ(g.ans(Q_C3), 0);
+    g.set_wall(at(2026, 11, 3, 17, 10)); g.tick(100);
+    EQ(g.scene, SC_ASK); EQ(g.r_q, Q_C3);
+    t[2] = {}; g.set_custom(t);                // deleted while she asks: she stops
+    CHECK(g.scene != SC_ASK); EQ(g.listen_req, LREQ_CANCEL);
+    g.set_custom(nullptr); EQ(g.has_custom, 0);
+    Game m = routine_game();                   // a morning crowded with eight of theirs: hers all still come
+    Custom am[C_SLOTS];
+    for (int c = 0; c < C_SLOTS; c++) am[c] = {1 + QW_AM, QD_ALL, 0, 1};
+    m.set_custom(am);
+    Asked a[40];
+    int n = live(m, at(2026, 11, 3, 6, 30), at(2026, 11, 3, 9, 0), ANS_YES, a, 40);
+    u32 want = 1u << Q_TEETH_AM | 1u << Q_DRESS | 1u << Q_SCHOOL_CLOTHES | 1u << Q_HAIR | 1u << Q_VITAMIN | 1u << Q_BREAKFAST;
+    EQ(m.s.r_asked & Q_BUILTIN, want);
+    CHECK(n > 6 && n < 6 + C_SLOTS);           // and of theirs as many as the hour holds
+    CHECK(gaps_ok(a, n));
+}
+
+// A v12 save: the morning hello's bit moves from 20 to Q_COUNT (the parents' own took 20..27).
+TEST(save_v12_loads_into_v13) {
+    Game g = hatched();
+    g.s.care_days = 9; g.s.r_done = 1u << Q_TEETH_AM | 1u << 20;
+    u8 buf[SAVE_SIZE];
+    g.save(buf);
+    buf[0] = 12;
+    u32 c = 2166136261u;
+    for (u32 i = 0; i < SAVE_V12_SIZE - 4; i++) c = (c ^ buf[i]) * 16777619u;
+    std::memcpy(buf + SAVE_V12_SIZE - 4, &c, 4);
+    Game h; h.init(4);
+    CHECK(h.load(buf, SAVE_V12_SIZE));
+    EQ(h.s.version, SAVE_VERSION); EQ(h.s.care_days, 9); EQ(h.s.r_done, 1u << Q_TEETH_AM | 1u << Q_COUNT);
+    for (int i = 0; i < C_SLOTS; i++) EQ(h.s.r_ans_c[i], 0);
+    u8 again[SAVE_SIZE]; h.save(again);        // and v13 round-trips
+    Game k; k.init(5); CHECK(k.load(again, SAVE_SIZE)); EQ(k.s.r_done, h.s.r_done);
+}
+
 TEST(routine_variants_never_repeat_early) {
     Game g = routine_game();
     g.s.q_off = (u16)~(1 << Q_DINNER) & ((1 << Q_COUNT) - 1);
@@ -4235,7 +4352,7 @@ TEST(settings_sync_with_the_parent_page) {
     g.set_wall(at(2026, 11, 3, 12, 0));
     Settings mine = g.settings();
     EQ(mine.v[K_WAKE_WEEKDAY], 7 * 60); EQ(mine.v[K_WAKE_WEEKEND], 8 * 60); EQ(mine.v[K_BEDTIME], 19 * 60 + 30);
-    EQ(mine.v[K_ROUTINES], 1); EQ(mine.v[K_QUESTIONS], 0xFFFF); EQ(mine.v[K_QUESTIONS2], (1 << (Q_COUNT - 16)) - 1);
+    EQ(mine.v[K_ROUTINES], 1); EQ(mine.v[K_QUESTIONS], 0xFFFF); EQ(mine.v[K_QUESTIONS2], (1 << (Q_C1 - 16)) - 1);
     EQ(mine.v[K_BRIGHTNESS], 180);
     EQ(mine.v[K_PLAY_MIN], 10); EQ(mine.v[K_BREAK_MIN], 30); EQ(mine.v[K_SHAKE], 1);
     Settings page = mine;
@@ -4610,7 +4727,7 @@ int main() {
         T(review_fixes_bug_hunt), T(review_fixes_third_pass), T(old_local_break_deadlines_are_not_read_as_utc), T(no_sound_at_bedtime), T(she_speaks_her_lines), T(her_voice_file_decodes), T(damaged_packs_never_read_outside), T(the_screen_dims_at_night), T(fifth_pass_fixes), T(album_opens_from_the_info_screen),
         T(settings_close_when_the_grown_up_walks_away), T(every_scene_renders_for_every_character),
         T(one_good_morning_not_two), T(routine_school_morning), T(routine_weekend_and_holidays), T(routine_evening), T(routine_asks_during_her_break_then_she_goes_back_out), T(routine_question_due_mid_game_comes_late_not_at_bedtime), T(save_v8_loads_with_the_bath_question_slotted_in), T(routine_bath_question_after_her_bath_twice_a_week_at_most), T(save_v9_loads_into_v10), T(routine_weekend_sports), T(routine_suggestions_at_home_and_how_are_you), T(routine_asks_again_once),
-        T(routine_stays_quiet), T(routine_question_flow), T(routine_variants_never_repeat_early), T(save_v7_loads_as_v8),
+        T(routine_stays_quiet), T(routine_question_flow), T(routine_variants_never_repeat_early), T(routine_parents_own), T(the_parents_own_routines_pack), T(save_v12_loads_into_v13), T(save_v7_loads_as_v8),
         T(settings_sync_with_the_parent_page), T(tv_test_mode_listens_only_to_lasting_sound), T(radio_link_policy),
         T(review_fixes_routine_pass), T(review_fixes_routine_pass2), T(review_fixes_routine_pass3),
     };

@@ -21,6 +21,7 @@ import routines  # noqa: E402
 
 HOL_MAX = 4   # holiday ranges the toy keeps (core/unicorn.h HOL_MAX): more would be dropped at sync
 QKEYS = list(routines.QUESTIONS) + ["HAPPY"]
+CKEYS = [f"C{i + 1}" for i in range(routines.CUSTOM_SLOTS)]   # the parents' own (server/custom.py): no switches
 # the week's table: the habits (a yes is a star), the sports and the day's open one; a "no" to Lego is no missed chore
 TABLE_KEYS = [k for k in QKEYS if k == "HAPPY" or routines.QUESTIONS[k].get("star", True) or
               routines.QUESTIONS[k]["when"] not in ("suggest", "chat")]
@@ -141,7 +142,7 @@ def toy_report(state, body, today=None):
         if not isinstance(day.get("answers", []), list):
             raise ValueError("day.answers must be a list")
         answers = [{"q": a["q"], "a": str(a.get("a", ""))[:10], "t": str(a.get("t", ""))[:5]}
-                   for a in day.get("answers", [])[:60] if isinstance(a, dict) and a.get("q") in QKEYS]
+                   for a in day.get("answers", [])[:60] if isinstance(a, dict) and a.get("q") in QKEYS + CKEYS]
         stars = day.get("stars") if type(day.get("stars")) is int and 0 <= day["stars"] <= len(QKEYS) else 0
         today = today or date.today().isoformat()
         state["days"][today] = {"answers": answers, "stars": stars}

@@ -184,8 +184,10 @@ $("gear").addEventListener("click", async () => {
   }));
   $("pending").textContent = d.pending ? "Son değişiklik oyuncağa henüz ulaşmadı; bir sonraki bağlanışında alır."
                                        : "Oyuncak güncel ✓";
+  $("customform").hidden = true;
   $("app").hidden = $("gear").hidden = true;
   $("settings").hidden = false;
+  call("GET", "/api/routines").then(drawCustoms).catch((err) => flash(err.message));
   scrollTo(0, 0);
 });
 $("setform").addEventListener("submit", async (e) => {
@@ -201,6 +203,61 @@ $("setform").addEventListener("submit", async (e) => {
     await post("/api/settings", patch);
     flash("Kaydedildi ✓ Oyuncak bir sonraki bağlanışında alır.");
     closeSettings();
+  } catch (err) { flash(err.message); }
+});
+
+// The parents' own routines: each saved on its own (her voice is made on the Mac, then the toy fetches it).
+const WHEN = { am: "Sabah", pm: "Akşam" }, DAYS = { all: "her gün", school: "okul günleri", free: "hafta sonu ve tatil" };
+let customs = { routines: [], max: 8 }, editing = -1;
+function drawCustoms(d) {
+  customs = d;
+  $("customs").replaceChildren(...d.routines.flatMap((r, i) => r ? [(() => {
+    const box = el("div", { className: "custom" });
+    const when = r.when === "at" ? r.at : WHEN[r.when];
+    box.append(el("p", { textContent: "“" + r.text + "”" }),
+               el("p", { className: "hint", textContent: when + ", " + DAYS[r.days] + " · " +
+                         (r.ready ? "hazır ✓" : d.busy ? "ses hazırlanıyor…" : "ses bekliyor (sonra tekrar denenecek)") }));
+    const row = el("div", { className: "range" });
+    const edit = el("button", { type: "button", className: "soft", textContent: "Düzenle" });
+    const del = el("button", { type: "button", className: "soft", textContent: "Sil" });
+    edit.addEventListener("click", () => openCustom(i));
+    del.addEventListener("click", async () => {
+      if (del.textContent === "Sil") { del.textContent = "Emin misiniz? Sil"; return; }
+      try { drawCustoms(await post("/api/routines", { slot: i, routine: null })); flash("Silindi ✓"); }
+      catch (err) { flash(err.message); }
+    });
+    row.append(edit, del);
+    box.append(row);
+    return box;
+  })()] : []));
+  $("addcustom").hidden = !$("customform").hidden || d.routines.every((r) => r);
+  clearTimeout(drawCustoms.t);
+  if (d.busy && !$("settings").hidden)       // her voice is being made: look again shortly
+    drawCustoms.t = setTimeout(() => call("GET", "/api/routines").then(drawCustoms).catch(() => {}), 3000);
+}
+function openCustom(i) {
+  editing = i;
+  const f = $("customform").elements, r = customs.routines[i] || { text: "", when: "am", at: "17:00", days: "all" };
+  f.text.value = r.text; f.when.value = r.when; f.at.value = r.at || "17:00"; f.days.value = r.days;
+  $("custom_at").hidden = r.when !== "at";
+  $("customform").hidden = false;
+  $("addcustom").hidden = true;
+  f.text.focus();
+}
+function closeCustom() { $("customform").hidden = true; drawCustoms(customs); }
+$("customform").elements.when.addEventListener("change", (e) => { $("custom_at").hidden = e.target.value !== "at"; });
+$("addcustom").addEventListener("click", () => openCustom(customs.routines.findIndex((r) => !r)));
+$("cancelcustom").addEventListener("click", closeCustom);
+$("customform").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = $("customform").elements;
+  const routine = { text: f.text.value, when: f.when.value, days: f.days.value };
+  if (routine.when === "at") routine.at = f.at.value;
+  try {
+    const d = await post("/api/routines", { slot: editing, routine });
+    $("customform").hidden = true;
+    drawCustoms(d);
+    flash("Kaydedildi ✓ Ses hazırlanınca oyuncak alır.");
   } catch (err) { flash(err.message); }
 });
 

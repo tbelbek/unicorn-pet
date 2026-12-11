@@ -50,7 +50,7 @@ bool Game::load(const u8* data, u32 len) {
     u32 size = data[0] == 1 ? SAVE_V1_SIZE : data[0] == 2 ? SAVE_V2_SIZE : data[0] == 3 ? SAVE_V3_SIZE
              : data[0] == 4 ? SAVE_V4_SIZE : data[0] == 5 ? SAVE_V5_SIZE : data[0] == 6 ? SAVE_V6_SIZE
              : data[0] == 7 ? SAVE_V7_SIZE : data[0] == 8 ? SAVE_V8_SIZE : data[0] == 9 ? SAVE_V9_SIZE : data[0] == 10 ? SAVE_V10_SIZE
-             : data[0] == 11 ? SAVE_V11_SIZE
+             : data[0] == 11 ? SAVE_V11_SIZE : data[0] == 12 ? SAVE_V12_SIZE
              : data[0] == SAVE_VERSION ? SAVE_SIZE : 0;
     if (!size || len < size) return false;
     u32 check;
@@ -71,6 +71,8 @@ bool Game::load(const u8* data, u32 len) {
         tmp.q_off = tmp.old_q_off & 0x1FFFu;
         tmp.r_done = (tmp.old_r_done & 0x1FFFu) | (u32)(tmp.old_r_done >> 13 & 1) << Q_COUNT;
     }
+    if (data[0] >= 10 && data[0] < 13)     // v13: the parents' own routines took bits 20..27; the hello moves up
+        tmp.r_done = (tmp.r_done & ((1u << 20) - 1)) | (tmp.r_done >> 20 & 1) << Q_COUNT;
     tmp.old_r_asked = tmp.old_r_done = tmp.old_q_off = 0;
     if (tmp.away_act >= ACT_COUNT) tmp.away_act = ACT_NONE;   // (a cosmetic: never a reason to lose the save)
     if (tmp.look > 4) tmp.look = 0;        // (the same)
@@ -88,8 +90,9 @@ bool Game::load(const u8* data, u32 len) {
     for (int t = 0; t < 3; t++) if ((tmp.min_ones >> 4 * t & 15) > 9) return false;
     if (tmp.min_ones >> 12 || tmp.wake_we10 >= 144 || tmp.r_asked >> Q_COUNT || tmp.r_done >> (Q_COUNT + 1) || tmp.q_off >> Q_COUNT ||
         tmp.cfg_dirty >> 16) return false;
-    for (int i = 0; i < 13 + (int)(sizeof tmp.r_ans_x / 2); i++) {   // the 12 slots, Q_BATH's, the newer ones'
-        u16 a = i < 12 ? tmp.r_ans[i] : i == 12 ? tmp.r_ans_bath : tmp.r_ans_x[i - 13];
+    for (int i = 0; i < 13 + (int)(sizeof tmp.r_ans_x / 2) + C_SLOTS; i++) {   // the 12 slots, Q_BATH's, the newer ones', the parents'
+        int x = i - 13 - (int)(sizeof tmp.r_ans_x / 2);
+        u16 a = i < 12 ? tmp.r_ans[i] : i == 12 ? tmp.r_ans_bath : x < 0 ? tmp.r_ans_x[i - 13] : tmp.r_ans_c[x];
         if (a >> 11 > ANS_TAP_NO || (a & 2047) >= 1440) return false;
     }
     for (int i = 0; i < HOL_MAX; i++) if (tmp.hol[i][0] > tmp.hol[i][1]) return false;
@@ -2515,28 +2518,42 @@ void Game::set_clock_min(int t, int m) {
 }
 int Game::stars_today() const { return rday_now() >= 0 && rday_now() == s.r_day ? bits(s.week[s.r_day % 7]) : 0; }
 
+// When question q is asked: its QWhen; a parents' own one from custom.bin, never (QW_CUSTOM) while its slot is
+// empty or the clips are not there.
+static int q_when(const Game& g, int q) {
+    if (Q_WHEN[q] != QW_CUSTOM) return Q_WHEN[q];
+    const Custom& c = g.custom[q - Q_C1];
+    return g.has_custom && c.when ? c.when - 1 : QW_CUSTOM;
+}
+static bool custom_ok(const Custom& c) {
+    return c.when >= 1 && c.when <= 1 + QW_AT && c.when != 1 + QW_PM_LAST && c.days <= QD_SUNDAY && c.at < 1440;
+}
+
 // When question q may be asked today, [from, to) in minutes of the day; false if not today.
 static bool q_window(const Game& g, int q, int day, int* from, int* to) {
     int wake = g.wake_on(day), bed = g.clock_min(T_BED);
     if (bed < wake) bed += 1440;           // a bedtime after midnight: her evening runs on past 24:00
-    switch (Q_WHEN[q]) {
+    bool own = Q_WHEN[q] == QW_CUSTOM;
+    int at = own ? g.custom[q - Q_C1].at : Q_AT[q], days = own ? g.custom[q - Q_C1].days : Q_DAYS[q];
+    switch (q_when(g, q)) {
     case QW_AM: *from = wake; *to = wake + 60; break;
     case QW_PM: case QW_PM_LAST: *from = bed - 90; *to = bed - 30; break;
-    case QW_AT: *from = Q_AT[q]; *to = Q_AT[q] + Q_AT_WINDOW_MIN; break;
-    case QW_WASH: case QW_SUGGEST: case QW_CHAT: return false;   // not on the clock (bath_question, now_and_then)
+    case QW_AT: *from = at; *to = at + Q_AT_WINDOW_MIN; break;
+    case QW_WASH: case QW_SUGGEST: case QW_CHAT: case QW_CUSTOM: return false;   // not on the clock (bath_question,
+                                           // now_and_then), or an empty slot of the parents' own
     default: *from = bed - 30 > 19 * 60 ? bed - 30 : 19 * 60; *to = bed - 5; break;   // what made you happy
     }
     bool school = !g.free_on(day);
     int wday = calendar((u32)day * 86400u).wday;   // 0 = Monday
-    if ((Q_DAYS[q] == QD_SCHOOL && !school) || (Q_DAYS[q] == QD_FREE && school) || (Q_DAYS[q] == QD_WEEKEND && wday < 5) ||
-        (Q_DAYS[q] == QD_SUNDAY && wday != 6) || (g.s.q_off >> q & 1)) return false;
+    if ((days == QD_SCHOOL && !school) || (days == QD_FREE && school) || (days == QD_WEEKEND && wday < 5) ||
+        (days == QD_SUNDAY && wday != 6) || (g.s.q_off >> q & 1)) return false;
     // on the routine day's axis, [wake, wake + 1440): a window before the wake-up is after the next midnight
     if (*to <= wake) { *from += 1440; *to += 1440; }
     if (*from < wake) *from = wake;
     if (*to > wake + 1440) *to = wake + 1440;
     return *from < *to;
 }
-static int q_group(int q) { return Q_WHEN[q] == QW_PM_LAST ? QW_PM : Q_WHEN[q]; }
+static int q_group(const Game& g, int q) { int w = q_when(g, q); return w == QW_PM_LAST ? QW_PM : w; }
 
 // The minute question q is first due today: the questions of the morning (or the evening) come in an order
 // shuffled by the day, at random moments at least Q_GAP_MIN apart, the last-of-the-evening one last; the
@@ -2544,14 +2561,16 @@ static int q_group(int q) { return Q_WHEN[q] == QW_PM_LAST ? QW_PM : Q_WHEN[q]; 
 static int q_plan(const Game& g, int q, u32 day) {
     int from, to;
     if (!q_window(g, q, (int)day, &from, &to)) return -1;
-    int grp = q_group(q);
+    int grp = q_group(g, q);
     if (grp == QW_AT) return from;
     if (grp == QW_OPEN) return from + (int)(mix(day * 131u + 7) % (u32)((to - from) / 2 + 1));
     int mem[Q_COUNT], n = 0, a, b;
     u32 key[Q_COUNT];
     for (int k = 0; k < Q_COUNT; k++)
-        if (q_group(k) == grp && q_window(g, k, (int)day, &a, &b)) {
-            u32 kk = Q_WHEN[k] == QW_PM_LAST ? 0xFFFFFFFFu : mix(day * 977u + (u32)k) >> 1;
+        if (q_group(g, k) == grp && q_window(g, k, (int)day, &a, &b)) {
+            // the parents' own after hers (a full morning drops theirs, never a habit), the last of the evening last
+            u32 kk = Q_WHEN[k] == QW_PM_LAST ? 0xFFFFFFFFu : Q_WHEN[k] == QW_CUSTOM ? 0x80000000u + (u32)k
+                   : mix(day * 977u + (u32)k) >> 1;
             int j = n++;
             for (; j > 0 && key[j - 1] > kk; j--) { key[j] = key[j - 1]; mem[j] = mem[j - 1]; }
             key[j] = kk; mem[j] = k;
@@ -2584,7 +2603,7 @@ void Game::routine_day(int day) {          // a new day: fresh questions; the we
 int Game::question_due(u32 now, int day, int m) {
     if (r_last && now < r_last + Q_GAP_MIN) return -1;   // (a clock set back waits too: never two at once)
     for (int q = 0; q < Q_COUNT; q++) {
-        u16 bit = (u16)(1 << q);
+        u32 bit = 1u << q;
         int from, to;
         if ((s.r_done & bit) || !q_window(*this, q, day, &from, &to)) continue;
         if (r_waiting & bit) to += Q_LATE_MIN;   // it came due while she was busy: its window stays open longer
@@ -2600,7 +2619,7 @@ int Game::question_due(u32 now, int day, int m) {
             bool others = false;
             for (int k = 0; k < Q_COUNT; k++) {
                 int a, b;
-                others |= k != q && q_group(k) == QW_PM && !(s.r_done & (1 << k)) && q_window(*this, k, day, &a, &b) &&
+                others |= k != q && q_group(*this, k) == QW_PM && !(s.r_done >> k & 1) && q_window(*this, k, day, &a, &b) &&
                           m < b + ((s.r_asked >> k & 1) ? Q_REASK_MIN : 0) + ((r_waiting >> k & 1) ? Q_LATE_MIN : 0);
             }
             if (others) continue;
@@ -2655,7 +2674,7 @@ bool Game::now_and_then(int day, int m, bool free) {
     if (to - from < 60 || m < from || m >= to) return false;
     for (int k = 0; k < Q_COUNT; k++) {    // the half hour before a set-time question (sport, water, dinner) stays clear
         int a, b;
-        if (Q_WHEN[k] == QW_AT && !(s.r_done >> k & 1) && q_window(*this, k, day, &a, &b) && m >= a - 30 && m < b) return false;
+        if (q_when(*this, k) == QW_AT && !(s.r_done >> k & 1) && q_window(*this, k, day, &a, &b) && m >= a - 30 && m < b) return false;
     }
     int pick = -1, span = to - from - 30;
     if (s.suggest_day != day && m >= from + (int)(mix((u32)day * 613u + 5) % (u32)span)) {
@@ -2685,7 +2704,25 @@ bool Game::now_and_then(int day, int m, bool free) {
 // question on, not muted or at bedtime, a trusted clock, the same routine day). Checked every step, on an
 // answer and after a page config; otherwise it ends, with its listening and her routine speech.
 bool Game::question_may_continue() const {
-    return routines_on() && !quiet() && !(s.q_off >> r_q & 1) && rday_now() >= 0 && rday_now() == s.r_day;
+    return routines_on() && !quiet() && !(s.q_off >> r_q & 1) && rday_now() >= 0 && rday_now() == s.r_day &&
+           (r_q >= Q_COUNT || Q_WHEN[r_q] != QW_CUSTOM || q_when(*this, r_q) != QW_CUSTOM);   // (a routine just deleted)
+}
+
+void Game::set_custom(const Custom* t) {
+    has_custom = t != nullptr;
+    for (int c = 0; c < C_SLOTS; c++) {
+        Custom n = t && custom_ok(t[c]) ? t[c] : Custom{0, 0, 0, 0};
+        Custom& o = custom[c];
+        if (o.when && (n.ver != o.ver || !n.when)) {   // reworded or deleted: today's asks and answer go
+            int q = Q_C1 + c;
+            u32 bit = 1u << q;
+            s.r_asked &= ~bit; s.r_done &= ~bit; r_waiting &= ~bit;
+            set_ans(q, 0); r_first[q] = 0;
+            want_save = 1;
+        }
+        o = n;
+    }
+    routine_check();                       // the one on screen may just have gone
 }
 void Game::routine_check() {
     if (scene == SC_ASK ? !question_may_continue() : (rclip || r_said) && (!routines_on() || quiet() || rday_now() < 0))
@@ -2945,7 +2982,7 @@ Settings Game::settings() const {
         if (s.hol[i][0]) { t.hol[nh][0] = s.hol[i][0]; t.hol[nh][1] = s.hol[i][1]; nh++; }
     }
     t.v[K_ROUTINES] = !(s.opts & OPT_NO_ROUTINES);
-    u32 on = ~s.q_off & ((1u << Q_COUNT) - 1);
+    u32 on = ~s.q_off & Q_BUILTIN;
     t.v[K_QUESTIONS] = (u16)on;
     t.v[K_QUESTIONS2] = (u16)(on >> 16);
     t.v[K_WAKE_WEEKDAY] = (u16)clock_min(T_WAKE);
@@ -2984,7 +3021,7 @@ void Game::settings_synced(const SyncMark& sent) {   // the page has these: clea
 Settings merge_settings(const Settings& mine, u16 dirty, const Settings& page, u32 present) {
     static const u16 LO[K_COUNT] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0};
     static const u16 HI[K_COUNT] = {1, 0xFFFF, 1439, 1439, 1439, 1, HOL_MAX, 1, LANG_COUNT - 1, VOL_OFF,
-                                    255, 240, 240, 1, 1, (1 << (Q_COUNT - 16)) - 1, 0xFFFF};
+                                    255, 240, 240, 1, 1, (1 << (Q_C1 - 16)) - 1, 0xFFFF};
     Settings out = mine;
     for (int k = 0; k < K_COUNT; k++) {
         if (!(present >> k & 1) || (dirty >> k & 1) || page.v[k] < LO[k] || page.v[k] > HI[k]) continue;
@@ -3012,7 +3049,7 @@ void Game::apply_settings(u32 rev, const Settings& page, u32 present) {
     Settings m = merge_settings(settings(), s.cfg_dirty, page, present);
     auto opt = [&](u8 bit, bool on) { s.opts = (u8)(on ? s.opts | bit : s.opts & ~bit); };
     opt(OPT_NO_ROUTINES, !m.v[K_ROUTINES]);
-    s.q_off = ~((u32)m.v[K_QUESTIONS] | (u32)m.v[K_QUESTIONS2] << 16) & ((1u << Q_COUNT) - 1);
+    s.q_off = ~((u32)m.v[K_QUESTIONS] | (u32)m.v[K_QUESTIONS2] << 16) & Q_BUILTIN;   // the parents' own: always on
     set_clock_min(T_WAKE, m.v[K_WAKE_WEEKDAY]);
     set_clock_min(T_WAKE_WE, m.v[K_WAKE_WEEKEND]);
     set_clock_min(T_BED, m.v[K_BEDTIME]);

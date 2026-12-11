@@ -9,6 +9,13 @@
 enum { PACK_NAMES, PACK_ROUTINES, PACK_SONGS, PACKS };   // songs.bin: clip 0 the bayram song, 1 Midsommar
 struct Pack { const uint8_t* data; uint32_t len; };
 struct ListenerConf { char host[64]; uint16_t port; char token[80]; };
+namespace up { struct Custom; }
+
+// custom.bin, in the internal LittleFS only (the toy writes it): the parents' own routines from the family page,
+// their table and clips (core custom_pack). A download replaces it whole: temporary file, read back, renamed.
+bool store_custom_put(uint8_t* buf, uint32_t n);   // net task: buf (ps_malloc'd, checked) is taken over either way
+uint32_t store_custom_gen();                       // bumps when a new one is in (main loop: apply its table)
+bool store_custom(up::Custom* table, uint16_t* ver, Pack* clips);   // false: none (or still loading)
 
 void store_begin();                       // setup(): mount the card and LittleFS, read config.json
 void store_load_packs();                  // after the first frame: the packs into PSRAM, in a task

@@ -56,6 +56,7 @@ struct Sim {
     // the routine: questions per day, the last one's wall minute
     u32 q_day, q_last_min, questions, answers, samples, levels, break_max;
     u8 q_count[Q_COUNT];
+    Custom tab[C_SLOTS]; bool has_tab;   // custom.bin on LittleFS
     // trackers for the rules
     int scene;
     u32 voice_dt, line_dt[V_COUNT];
@@ -102,6 +103,8 @@ static void check(u32 dt) {
     RULE(g.scene <= SC_SPELL, "scene out of range");
     for (int i = 0; i < NSTATS; i++) RULE(g.s.stat[i] <= MAX_STAT, "stat above MAX_STAT");
     RULE(g.scene != SC_ASK || g.r_q < Q_COUNT, "a question that does not exist");
+    RULE(g.scene != SC_ASK || g.r_q < Q_C1 || (g.has_custom && g.custom[g.r_q - Q_C1].when),
+         "a routine of the parents' own that is not in custom.bin");
     RULE(g.menu < MENU_COUNT && g.s.character < 4 && g.s.accessory < ACC_COUNT && g.s.lang < LANG_COUNT &&
          g.treat < TREAT_COUNT && g.s.volume <= VOL_OFF && g.set_page <= PG_HABITS && g.book < g.books(),
          "a field out of range");
@@ -218,7 +221,8 @@ static void sound(bool dark, bool asleep, u32 dt) {
     }
     RULE(!G.photo_open || (G.scene == SC_HOME && G.photo), "a photo open away from home");
     if (sfx == SFX_MESSAGE) RULE(G.scene == SC_HOME && G.msg_ready && (G.s.msg_id & MSG_PLAYED), "a voice message she did not tap");
-    RULE(clip < R_CLIPS && (clip < 0 || G.has_routines), "a routine clip that is not there");
+    RULE((clip < R_CLIPS || (G.has_custom && clip < R_CLIPS + C_CLIPS)) && (clip < 0 || G.has_routines),
+         "a routine clip that is not there");
     if (trace) std::printf("  %llu sfx %d line %d (clock %u voice_at %u)\n", S.real, sfx, line, G.clock_ms, G.voice_at);
     RULE(!bedtime_now(G), "sound at bedtime");
     // in the dark only the cable makes a sound (waking by herself is silent; a question lights the screen first)
@@ -384,6 +388,7 @@ static void power_cut(bool restart) {
     bool packs = G.has_routines;
     G.init(S.r.next());
     G.has_routines = packs;                // the SD card / LittleFS is still there
+    G.set_custom(S.has_tab ? S.tab : nullptr);   // and custom.bin
     G.fw_version = (u16)S.fw;
     G.wifi_list_add("Home", false);
     G.wifi_list_add("Grandma", true);
@@ -566,6 +571,17 @@ static void page_sync() {
     if (S.r.pm(150)) G.message_arrived((u16)S.r.next());   // a voice message came with the status reply
     if (S.r.pm(60)) { static u16 px[2][SCREEN_W * SCREEN_H]; G.photo_arrived((u16)S.r.next(), px[S.r.next() & 1]); }
     if (S.r.pm(60)) G.hearts_arrived((u16)S.r.next(), (u16)(S.r.next() % 1200));
+    if (S.r.pm(300)) {                     // a new custom.bin: some slots, some nonsense, or gone; reworded or not
+        S.has_tab = !S.r.pm(150);
+        for (int c = 0; c < C_SLOTS; c++) {
+            if (S.r.pm(400)) continue;     // this one as it was
+            static const u8 WHEN[3] = {1 + QW_AM, 1 + QW_PM, 1 + QW_AT};   // mostly what the page sends
+            S.tab[c] = {(u8)(S.r.pm(850) ? WHEN[S.r.in(0, 2)] : S.r.in(0, 6)), (u8)(S.r.pm(850) ? S.r.in(0, 4) : S.r.in(0, 7)),
+                        (u16)(S.r.pm(850) ? S.r.in(6 * 60, 21 * 60) : S.r.next() % 2000),
+                        (u16)(S.tab[c].ver + S.r.in(0, 1))};
+        }
+        G.set_custom(S.has_tab ? S.tab : nullptr);
+    }
     wait(100);                             // the main loop ticks (and saves) right after
 }
 

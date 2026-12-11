@@ -908,6 +908,12 @@ static void listening(uint32_t f) {
         static uint32_t gave_up = millis() + 15000;
         if ((int32_t)(millis() - gave_up) > 0) packs_known = true;   // (absent: the game as before)
     }
+    static uint32_t custom_seen;           // a new custom.bin (at boot, or downloaded): the parents' own routines
+    if (uint32_t g = store_custom_gen(); g != custom_seen) {
+        custom_seen = g;
+        up::Custom t[up::C_SLOTS];
+        if (store_custom(t, nullptr, nullptr)) game.set_custom(t);   // (never taken away: a failed download keeps it)
+    }
     if (f & up::F_LISTEN) {
         int req = game.listen_req, kind = game.listen_kind;
         game.listen_req = up::LREQ_NONE;

@@ -28,7 +28,7 @@ void* memmove(void* d, const void* s, unsigned long n) {
 
 static Game G;
 static u16 FBUF[SCREEN_W * SCREEN_H];
-static u8 SAVEBUF[192];  // >= SAVE_SIZE; also takes older, shorter saves
+static u8 SAVEBUF[256];  // >= SAVE_SIZE; also takes older, shorter saves
 static_assert(sizeof SAVEBUF >= SAVE_SIZE, "the save fits");
 
 #define API(name) extern "C" __attribute__((export_name(#name)))

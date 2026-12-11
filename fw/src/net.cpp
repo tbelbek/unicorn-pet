@@ -16,6 +16,7 @@ using namespace up;
 
 static const uint32_t MESSAGE_MS = 20000;   // up to 96 KB over the LAN
 static const uint32_t PHOTO_GET_MS = 30000; // 322 KB over the LAN
+static const uint32_t CUSTOM_GET_MS = 60000;   // custom.bin: up to 1 MB, usually a few hundred KB
 static const uint32_t PING_MS = 2000, ANSWER_MS = 6000, HTTP_MS = 6000, POLL_MS = 60000, RETRY_MS = 60000;
 static const int BODY_MAX = 4096;          // the listener's JSON replies are small; anything bigger is refused
 static const char* const ANSWER_NAME[] = {"", "yes", "no", "unclear", "silent", "said", "tap_yes", "tap_no"};
@@ -227,7 +228,7 @@ static bool parse_config(const String& body, Settings* page, u32* present, u32* 
     for (int l = 0; l < LANG_COUNT; l++) if (!strcmp(lang, LANG_CODE[l])) { page->v[K_LANG] = (u16)l; *present |= 1u << K_LANG; }
     JsonObjectConst q = s["questions"];
     if (!q.isNull()) {                     // partial is fine: missing questions keep their state
-        for (int k = 0; k < Q_COUNT; k++) {
+        for (int k = 0; k < Q_C1; k++) {   // (the parents' own routines are not switches: they come in custom.bin)
             u16& v = page->v[k < 16 ? K_QUESTIONS : K_QUESTIONS2];   // 16 questions a key
             if (q[Q_KEY[k]].is<bool>()) v = (u16)(q[Q_KEY[k]] ? v | 1 << (k & 15) : v & ~(1 << (k & 15)));
         }
@@ -260,7 +261,7 @@ static String status_json(const Snap& sn, const Settings& st, u32 rev) {
     char t[16];
     s["routines"] = st.v[K_ROUTINES] != 0;
     JsonObject q = s["questions"].to<JsonObject>();
-    for (int k = 0; k < Q_COUNT; k++) q[Q_KEY[k]] = (st.v[k < 16 ? K_QUESTIONS : K_QUESTIONS2] >> (k & 15) & 1) != 0;
+    for (int k = 0; k < Q_C1; k++) q[Q_KEY[k]] = (st.v[k < 16 ? K_QUESTIONS : K_QUESTIONS2] >> (k & 15) & 1) != 0;
     auto hhmm = [&](const char* key, int m) { snprintf(t, sizeof t, "%02d:%02d", m / 60, m % 60); s[key] = t; };
     hhmm("wake_weekday", st.v[K_WAKE_WEEKDAY]); hhmm("wake_weekend", st.v[K_WAKE_WEEKEND]); hhmm("bedtime", st.v[K_BEDTIME]);
     s["holiday"] = st.v[K_HOLIDAY] != 0;
@@ -284,6 +285,9 @@ static String status_json(const Snap& sn, const Settings& st, u32 rev) {
     if (sn.msg_played) doc["message_played"] = sn.msg_played;
     doc["hearts"] = sn.hearts_have;        // the listener offers newer hearts when this differs
     if (sn.hearts_seen) doc["hearts_seen"] = sn.hearts_seen;
+    uint16_t cv = 0;
+    store_custom(nullptr, &cv, nullptr);
+    doc["custom"] = cv;                    // custom.bin's version (0 none): also tells the listener this toy takes one
     doc["photo"] = sn.photo_have;          // the listener offers its photo when this differs
     if (sn.photo_seen) doc["photo_seen"] = sn.photo_seen;
     if (sn.love >= 0) doc["love"] = sn.love;   // the listener sends new presses to the parents' Telegram
@@ -341,6 +345,23 @@ static void fetch_photo(int id) {
     pbuf_next ^= 1;
 }
 
+// GET /v1/routines: a new custom.bin (the parents' own routines), checked and kept by the store, which applies it.
+static void fetch_custom(int ver) {
+    char* b = (char*)ps_malloc(up::CUSTOM_MAX + 1024);
+    if (!b) return;
+    char path[32];
+    snprintf(path, sizeof path, "/v1/routines?ver=%d", ver);
+    int at = 0, blen = 0;
+    int st = http_into("GET", path, nullptr, 0, nullptr, CUSTOM_GET_MS, nullptr, b, up::CUSTOM_MAX + 1024, &at, &blen);
+    if (st != 200 || blen <= 0 || blen > up::CUSTOM_MAX) {
+        Serial.printf("routines %d: not taken (%d, %d bytes)\n", ver, st, blen);
+        free(b);
+        return;
+    }
+    memmove(b, b + at, blen);
+    store_custom_put((uint8_t*)b, (uint32_t)blen);   // (it frees b if it cannot keep it)
+}
+
 // GET /v1/config (a newer page config), then POST /v1/status with the result; the core applies the same
 // merge on the main task (Result). Called with `talk` held, while the link is up.
 static void sync_now() {
@@ -377,6 +398,10 @@ static void sync_now() {
         if (id > 0 && id <= MSG_ID_MAX && id != sn.msg_have) fetch_message(id);
         int pid = ok ? doc["photo"] | 0 : 0;
         if (pid > 0 && pid <= up::PHOTO_ID_MAX && pid != sn.photo_have) fetch_photo(pid);
+        int rv = ok ? doc["routines"] | 0 : 0;
+        uint16_t cv = 0;
+        store_custom(nullptr, &cv, nullptr);
+        if (rv > 0 && rv <= 0xFFFF && rv != cv) fetch_custom(rv);
     }
 }
 

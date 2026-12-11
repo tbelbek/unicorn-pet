@@ -35,3 +35,10 @@ h1 { position: relative; }
 .range { display: flex; gap: 8px; margin-bottom: 8px; }
 .range input { margin: 0; min-width: 0; flex: 1; }
 #settings .big { margin-bottom: 20px; }
+.soft { background: #ffe0ef; color: #3a2140; }
+.custom { padding: 8px 0; border-bottom: 1px solid #fbe3ef; }
+.custom p { margin: 0 0 6px; }
+.custom .range button { padding: 8px 12px; flex: 1; }
+#addcustom { width: 100%; margin-top: 10px; }
+#customform { margin-top: 12px; }
+#customform .range button { flex: 1; }

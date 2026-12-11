@@ -5,6 +5,7 @@
 #include <LittleFS.h>
 #include <ArduinoJson.h>
 #include "store.h"
+#include "../../core/unicorn.h"
 
 // Waveshare's own pins for this board's card slot (examples/arduino*/libraries/Mylibrary/pin_config.h and
 // 14_LVGL_SD_Test: SD_MMC.setPins(2, 1, 3), 1-bit mode).
@@ -68,6 +69,75 @@ bool store_conf(ListenerConf* out) {
     return true;
 }
 
+// custom.bin in PSRAM: the buffer on show and the one before it (freed at the next swap, long after any clip of
+// it finished: downloads come minutes apart), its parsed table; swapped under the lock, read under it
+static portMUX_TYPE cmux = portMUX_INITIALIZER_UNLOCKED;
+static uint8_t *cbuf, *cold;
+static up::Custom ctab[up::C_SLOTS];
+static uint16_t cver;
+static Pack cpack;
+static volatile uint32_t cgen;
+
+static bool publish_custom(uint8_t* buf, uint32_t n) {
+    up::Custom t[up::C_SLOTS];
+    uint16_t ver;
+    const uint8_t* pk;
+    up::u32 pl;
+    if (!up::custom_pack(buf, n, t, &ver, &pk, &pl)) return false;
+    uint8_t* gone;
+    portENTER_CRITICAL(&cmux);
+    gone = cold; cold = cbuf; cbuf = buf;
+    for (int k = 0; k < up::C_SLOTS; k++) ctab[k] = t[k];
+    cver = ver; cpack = {pk, pl};
+    cgen = cgen + 1;
+    portEXIT_CRITICAL(&cmux);
+    free(gone);
+    Serial.printf("custom.bin: v%u, %u KB\n", ver, (unsigned)(n / 1024));
+    return true;
+}
+
+bool store_custom_put(uint8_t* buf, uint32_t n) {
+    up::Custom t[up::C_SLOTS];
+    uint16_t ver;
+    const uint8_t* pk;
+    up::u32 pl;
+    bool ok = lfs_ok && up::custom_pack(buf, n, t, &ver, &pk, &pl);
+    File f = ok ? LittleFS.open("/custom.tmp", "w") : File();
+    ok = f && f.write(buf, n) == n;
+    if (f) f.close();
+    if (ok) {                              // read back in pieces: a full partition shows only here
+        f = LittleFS.open("/custom.tmp", "r");
+        static uint8_t back[1024];
+        uint32_t at = 0;
+        ok = f && f.size() == n;
+        while (ok && at < n) {
+            uint32_t k = n - at < sizeof back ? n - at : sizeof back;
+            ok = f.read(back, k) == k && !memcmp(back, buf + at, k);
+            at += k;
+        }
+        if (f) f.close();
+    }
+    ok = ok && LittleFS.rename("/custom.tmp", "/custom.bin");
+    if (!ok) { if (lfs_ok) LittleFS.remove("/custom.tmp"); free(buf); Serial.println("custom.bin: not kept"); return false; }
+    if (!publish_custom(buf, n)) { free(buf); return false; }
+    return true;
+}
+
+uint32_t store_custom_gen() { return packs_ready ? cgen : 0; }
+
+bool store_custom(up::Custom* table, uint16_t* ver, Pack* clips) {
+    if (!packs_ready) return false;
+    portENTER_CRITICAL(&cmux);
+    bool ok = cbuf != nullptr;
+    if (ok) {
+        if (table) for (int k = 0; k < up::C_SLOTS; k++) table[k] = ctab[k];
+        if (ver) *ver = cver;
+        if (clips) *clips = cpack;
+    }
+    portEXIT_CRITICAL(&cmux);
+    return ok;
+}
+
 static void load_task(void*) {
     for (int i = 0; i < PACKS; i++) {
         File f = open_private(NAMES[i]);
@@ -80,6 +150,14 @@ static void load_task(void*) {
         packs[i].data = buf;               // published whole, before packs_ready
         packs[i].len = n;
         Serial.printf("%s: %u KB\n", NAMES[i], (unsigned)(n / 1024));
+    }
+    File f = lfs_ok && LittleFS.exists("/custom.bin") ? LittleFS.open("/custom.bin", "r") : File();
+    if (f) {
+        uint32_t n = f.size();
+        uint8_t* buf = n <= up::CUSTOM_MAX ? (uint8_t*)ps_malloc(n ? n : 1) : nullptr;
+        uint32_t got = buf ? f.read(buf, n) : 0;
+        f.close();
+        if (!buf || got != n || !publish_custom(buf, n)) { free(buf); Serial.println("custom.bin: unreadable"); }
     }
     packs_ready = true;
     vTaskDelete(nullptr);

@@ -25,6 +25,8 @@ import parent as P
 import voicebot as VB
 import family as F
 import family_front as FF
+import custom as C
+import voice as V
 
 YES = ["evet", "Evet.", "Evet fırçaladım", "EVET!", "eveeet", "Evet, fırçaladım.", "hı hı", "Hı hı.", "Hıhı",
        "hı-hı", "Tamam", "tamamdır", "he", "Heee", "aynen", "Tabii ki", "elbette", "Fırçaladım", "fırçaladık",
@@ -811,6 +813,7 @@ class FamilyPage(unittest.TestCase):
     """The family page end to end over real HTTP: the front (family_front.py, the home server's) in front of the
     listener's /family/* (family.py): pairing with the one-time code, nothing without the cookie, the photo."""
     HOST, KEY = "fam.example", "k" * 43
+    tone = None
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -827,8 +830,21 @@ class FamilyPage(unittest.TestCase):
         cfg = {"voice_bot": {"token": "T"}, "messages": d / "messages", "family": {"key": self.KEY}, "token": "toy"}
         self.bot = VB.VoiceBot(cfg, self.store, api=api)
         self.bot.background = False
-        H = type("H", (L.Handler,), {"cfg": cfg, "store": self.store, "bot": self.bot,
-                                     "fam": F.Family(cfg, self.store, self.bot), "log_message": lambda *a: None})
+        self.spoken, self.mute = [], False
+
+        def speak(text):                   # her voice without ElevenLabs: a short tone, the same every time
+            if self.mute:
+                raise SystemExit("ELEVENLABS_API_KEY is not set")
+            self.spoken.append(text)
+            if not FamilyPage.tone:
+                FamilyPage.tone = V.ffmpeg(["-f", "lavfi", "-i", "sine=f=440:r=16000", "-t", "0.3", "-ac", "1", *V.OPUS,
+                                            "pipe:1"], b"")
+            return FamilyPage.tone
+        self.routines = C.Builder(self.store, d / "custom.bin", "Kuzu", speak=speak)
+        self.routines.background = False
+        H = type("H", (L.Handler,), {"cfg": cfg, "store": self.store, "bot": self.bot, "custom": self.routines,
+                                     "fam": F.Family(cfg, self.store, self.bot, self.routines),
+                                     "log_message": lambda *a: None})
         self.mac = L.Server(("127.0.0.1", 0), H)
         self.mac_url = f"http://127.0.0.1:{self.mac.server_address[1]}"
         self.srv = FF.serve({"host": self.HOST, "mac": self.mac_url, "key": self.KEY}, port=0)
@@ -954,6 +970,64 @@ class FamilyPage(unittest.TestCase):
         self.assertEqual(self.store.load()["rev"], rev + 1)        # none of them saved
         self.assertEqual(self.req("POST", "/api/settings", {"volume": 2}, cookie=ck, origin=False)[0], 403)
         self.assertEqual(self.req("GET", "/api/settings")[0], 401)
+
+    def test_the_parents_own_routines(self):
+        ck = self.paired()
+        d = json.loads(self.req("GET", "/api/routines", cookie=ck)[2])
+        self.assertEqual((d["routines"], d["busy"], d["max"]), ([None] * C.SLOTS, False, C.SLOTS))
+        ok = {"text": "  Ödevini\tyaptın mı ", "when": "at", "at": "17:30", "days": "school"}
+        st, _, body = self.req("POST", "/api/routines", {"slot": 2, "routine": ok}, cookie=ck)
+        self.assertEqual(st, 200)
+        r = json.loads(body)["routines"][2]
+        self.assertEqual((r["text"], r["when"], r["at"], r["days"], r["ready"]), ("Ödevini yaptın mı?", "at", "17:30", "school", True))
+        self.assertEqual(len(self.spoken), 20 + 3)  # the shared yes and no once, then her three ways of asking
+        self.assertIn("Kuzu, Ödevini yaptın mı?", self.spoken)
+        c = self.store.load()["custom"]
+        data = (Path(self.tmp.name) / "custom.bin").read_bytes()
+        self.assertEqual(data[:4], b"UCR1")
+        ver, slots = struct.unpack_from("<HH", data, 4)
+        self.assertEqual((ver, slots, c["built"]), (c["ver"], C.SLOTS, c["ver"]))
+        table = [struct.unpack_from("<BBHHH", data, 8 + 8 * k) for k in range(C.SLOTS)]
+        self.assertEqual(table[2], (4, 1, 17 * 60 + 30, c["slots"][2]["sver"], 0))
+        self.assertTrue(all(t == (0, 0, 0, 0, 0) for k, t in enumerate(table) if k != 2))
+        pk = data[C.HEAD:]
+        self.assertEqual((pk[:4], *struct.unpack_from("<HH", pk, 4)), (b"UPO1", C.C_CLIPS, C.C_CLIPS))
+        for i in [*range(20), *range(C.C_ASK + 20, C.C_ASK + 30)]:   # her yes and no, slot 3's ten asks
+            off, n = struct.unpack_from("<II", pk, 8 + 8 * i)
+            self.assertGreater(V.ogg_samples(pk[off:off + n]), 0, i)
+        self.assertEqual(self.routines.file(ver), data)
+        self.assertIsNone(self.routines.file(ver + 1))
+        state = self.store.load()
+        self.assertEqual(C.status(state, {"custom": 0}), {"routines": ver})   # a toy that takes them
+        self.assertEqual(C.status(state, {"custom": ver}), {})
+        self.assertEqual(C.status(state, {"photo": 0}), {})                   # older firmware: never offered
+        n = len(self.spoken)
+        self.assertEqual(self.req("POST", "/api/routines", {"slot": 2, "routine": ok}, cookie=ck)[0], 200)
+        self.assertEqual(self.store.load()["custom"]["ver"], ver)             # the same: nothing new
+        sver = c["slots"][2]["sver"]
+        self.req("POST", "/api/routines", {"slot": 2, "routine": {**ok, "at": "18:00"}}, cookie=ck)
+        c = self.store.load()["custom"]
+        self.assertEqual((c["slots"][2]["sver"], len(self.spoken)), (sver, n))   # a new time: the same routine
+        self.assertGreater(c["ver"], ver)
+        for bad in ({"slot": 8, "routine": ok}, {"slot": "1", "routine": ok}, {"slot": 0, "routine": {**ok, "text": "a"}},
+                    {"slot": 0, "routine": {**ok, "text": "x" * 81}}, {"slot": 0, "routine": {**ok, "when": "noon"}},
+                    {"slot": 0, "routine": {**ok, "at": "25:00"}}, {"slot": 0, "routine": {**ok, "days": "mon"}},
+                    {"slot": 0, "routine": [1]}, [1], {"slot": 0, "routine": {**ok, "text": 5}}):
+            self.assertEqual(self.req("POST", "/api/routines", bad, cookie=ck)[0], 400, bad)
+        self.mute = True                           # no voice to be had: saved, and it waits
+        st, _, body = self.req("POST", "/api/routines", {"slot": 0, "routine": {"text": "Çantanı hazırladın mı?",
+                                                                                "when": "pm", "days": "all"}}, cookie=ck)
+        r = json.loads(body)["routines"]
+        self.assertEqual((st, r[0]["ready"], r[2]["ready"]), (200, False, True))
+        data = (Path(self.tmp.name) / "custom.bin").read_bytes()
+        self.assertEqual(data[8], 0)               # not in the toy's table
+        self.mute = False
+        self.routines.retry()                      # (the listener starting again)
+        self.assertTrue(json.loads(self.req("GET", "/api/routines", cookie=ck)[2])["routines"][0]["ready"])
+        st, _, body = self.req("POST", "/api/routines", {"slot": 2, "routine": None}, cookie=ck)
+        self.assertIsNone(json.loads(body)["routines"][2])
+        self.assertEqual(C.clean("Dişler\x00 [whisper] <b>tamam mı\u200b"), "Dişler whisper btamam mı?")
+        self.assertEqual(self.req("GET", "/api/routines")[0], 401)
 
     def test_chunked_bodies_as_a_tunnel_may_send_them(self):
         ck = self.paired()

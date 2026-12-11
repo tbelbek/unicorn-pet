@@ -22,6 +22,7 @@ from datetime import datetime
 from pathlib import Path
 
 import parent
+import custom  # noqa: E402
 import voicebot
 
 LABEL_MAX = 24
@@ -75,9 +76,9 @@ def forget(store, h):
 
 
 class Family:
-    def __init__(self, cfg, store, bot):
+    def __init__(self, cfg, store, bot, routines=None):
         self.key = (cfg.get("family") or {}).get("key", "")
-        self.store, self.bot = store, bot
+        self.store, self.bot, self.routines = store, bot, routines
         self.dir = Path(cfg["messages"])
 
     def device(self, token):
@@ -183,6 +184,31 @@ class Family:
                 return h.send(400, {"error": str(e)})
             log(f"settings from {who['label']}: {', '.join(sorted(patch))}")
             return h.send(200, {"ok": True})
+        if op == "routines" and h.command == "GET":
+            with self.store.lock:
+                st = self.store.load()
+            return h.send(200, custom.view(st, self.routines.busy()))
+        if op == "routines":               # {"slot": n, "routine": {...} or null}
+            raw = h.body(2000)
+            if raw is None:
+                return
+            try:
+                req = json.loads(raw)
+                if not isinstance(req, dict):
+                    raise ValueError("json")
+                with self.store.lock:
+                    st = self.store.load()
+                    changed = custom.change(st, req.get("slot"), req.get("routine"))
+                    if changed:
+                        self.store.save(st)
+            except ValueError as e:
+                return h.send(400, {"error": str(e)})
+            if changed:
+                log(f"routine {req['slot'] + 1} {'deleted' if req.get('routine') is None else 'saved'} by {who['label']}")
+                self.routines.kick()
+            with self.store.lock:
+                st = self.store.load()
+            return h.send(200, custom.view(st, self.routines.busy()))
         if op == "forget":
             forget(self.store, who["h"])
             log(f"a phone unpaired itself: {who['label']}")

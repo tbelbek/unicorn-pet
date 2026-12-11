@@ -124,6 +124,8 @@ static bool say(const uint8_t* bin, uint32_t len, int lang, int index, int64_t g
 
 static bool speak(const Cue& c) {
     Pack pk;
+    if (c.clip >= up::R_CLIPS)             // one of the parents' own routines: custom.bin
+        return c.hush != hush || (store_custom(nullptr, nullptr, &pk) && say(pk.data, pk.len, 0, c.clip - up::R_CLIPS, c.hush));
     if (c.clip >= 0) return c.hush != hush || (store_pack(PACK_ROUTINES, &pk) && say(pk.data, pk.len, 0, c.clip, c.hush));
     if (!c.line) return false;
     int named = c.lang == up::LANG_TR ? up::name_line(c.sfx, c.line) : -1;   // her name: Turkish only

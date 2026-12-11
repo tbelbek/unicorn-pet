@@ -140,6 +140,25 @@ tap opens it and that many hearts (60 at most) rise over the screen.
 The toy keeps it in PSRAM only (two buffers: the one on show is never written) and shows a picture frame on the
 home screen; a tap fills the screen with it until a tap, a button or 30 s.
 
+### The parents' own routines (added)
+
+Up to 8 yes/no questions in the parents' words (family page ⚙️ "Kendi rutinlerimiz"), the toy's `Q_C1..Q_C8`.
+`GET /api/routines` lists the slots; `POST /api/routines` `{"slot": 0..7, "routine": {"text", "when": "am"|"pm"|"at",
+"at": "HH:MM", "days": "all"|"school"|"free"}}` saves one (`"routine": null` deletes it). Text: 3–80 characters,
+control characters and `[]<>{}` dropped, a `?` added if it ends without punctuation. Saved at once; a worker thread
+on the Mac then says it in her voice (`tools/voice.py`, ElevenLabs, cached; the key from the environment or
+`~/.config/unicorn-pet/elevenlabs.key`) and writes `custom.bin` next to `state.json`. A routine whose voice could
+not be made is left out of the file and shown "ses bekliyor"; it is tried again at the next save or listener start.
+New wording is a new routine on the toy (`sver` changes: today's ask and answer start afresh); a new time is not.
+
+The toy reports `"custom": <version it holds>` in `/v1/status` (0 = none; the key's presence says it takes one).
+The reply carries `"routines": <version>` when the Mac has a newer one, and the toy fetches
+`GET /v1/routines?ver=N` (`application/x-unicorn-custom`, 404 if not that version), checks it
+(`core custom_pack`: every clip of every slot it uses), keeps it in LittleFS (`/custom.bin`, temporary file, read
+back, renamed) and applies its table. Format: `"UCR1"`, u16 ver, u16 8, 8 × (u8 when, u8 days, u16 at, u16 sver,
+u16 0), then a UPO1 pack of 100 clips (0–9 yes, 10–19 no, 20 + 10·slot: its asks). A yes gives hearts, not a
+star. Answers come to `/v1/answer` with `X-Question: C1`..`C8` (yesno only) and in the day's answers.
+
 ## The family page (added)
 Voice, hearts and a photo from any phone. Two halves, so this Mac is never opened to the web:
 - **The front** (server/family_front.py, standard library only) runs on the home server with the Cloudflare

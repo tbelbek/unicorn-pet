@@ -298,7 +298,22 @@ GREET_AM = [
     "Günaydın {name}, seni çok özledim!",
 ]
 
+# The parents' own routines (the family page's ⚙️, server/custom.py): up to CUSTOM_SLOTS, each a yes/no question
+# at a time the parents pick (a yes gives hearts, not a star: the week's star grid is the built-in habits'). The question is the parents' text in her voice, made on the Mac
+# when they save it, in the ways of CUSTOM_ASK ({q}: their text); every one of them shares these answers, so a new
+# routine costs only its few questions. custom.bin: CUSTOM_YES, CUSTOM_NO, then 10 asks per slot (the variants repeat).
+CUSTOM_SLOTS = 8
+CUSTOM_ASK = ["{name}, {q}", "{q}", "{name}! {q}"]
+CUSTOM_YES = ["Aferin sana!", "Harika, çok iyi yaptın!", "Bravo! Seninle gurur duyuyorum.", "Süpersin!",
+              "Oley! Bunu da yaptın.", "Çok güzel, aferin!", "Harikasın!", "Tebrikler, çok iyi yaptın!",
+              "Ne güzel! Hiç unutmadın.", "Aferin, sen çok akıllısın!"]
+CUSTOM_NO = ["Hadi şimdi yapalım mı?", "Olsun, şimdi yapabilirsin!", "Sorun değil, hadi birlikte yapalım.",
+             "Peki, birazdan yaparsın, değil mi?", "Hadi, ben seni bekliyorum!", "Olsun, şimdi yapmaya ne dersin?",
+             "Tamam, ama unutma!", "Hadi bakalım, sen yaparsın!", "Peki, yapınca bana söyle!",
+             "Sorun değil, şimdi hatırladın ya!"]
+
 assert all(len(YES[k]) == 10 and len(NO[k]) == 10 for k in YES), "10 answers each"
 assert all(len(set(v)) == len(v) for v in list(YES.values()) + list(NO.values())), "no repeats within a list"
 assert len(HAPPY_ASK) == len(HAPPY_REPLY) == len(UNCLEAR) == len(HAPPY_SILENT) == len(GREET_AM) == 10
 assert all(len(q["ask"]) == 10 and len(set(q["ask"])) == 10 for q in QUESTIONS.values()), "10 ways to ask each"
+assert len(CUSTOM_YES) == len(CUSTOM_NO) == 10 and len(set(CUSTOM_YES + CUSTOM_NO)) == 20

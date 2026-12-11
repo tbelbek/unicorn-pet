@@ -124,6 +124,29 @@ bool pack_clip(const u8* bin, u32 len, int lang, int index, Clip* c) {
     return true;
 }
 
+bool custom_pack(const u8* bin, u32 len, Custom* t, u16* ver, const u8** pack, u32* plen) {
+    if (!bin || len < CUSTOM_HEAD + 8 || len > CUSTOM_MAX || bin[0] != 'U' || bin[1] != 'C' || bin[2] != 'R' || bin[3] != '1' ||
+        !le16(bin + 4) || le16(bin + 6) != C_SLOTS) return false;
+    const u8* pk = bin + CUSTOM_HEAD;
+    u32 pl = len - CUSTOM_HEAD;
+    if (pk[0] != 'U' || pk[1] != 'P' || pk[2] != 'O' || pk[3] != '1' || le16(pk + 4) != C_CLIPS || le16(pk + 6) != C_CLIPS)
+        return false;
+    Clip c;
+    bool shared = true;                    // the yes and no clips every slot says
+    for (int i = 0; i < 2 * R_VARIANTS; i++) shared = shared && pack_clip(pk, pl, 0, C_YES + i, &c);
+    for (int k = 0; k < C_SLOTS; k++) {
+        const u8* e = bin + 8 + k * 8;
+        t[k] = Custom{e[0], e[1], (u16)le16(e + 2), (u16)le16(e + 4)};
+        bool ok = shared && t[k].when;
+        for (int i = 0; ok && i < R_VARIANTS; i++) ok = pack_clip(pk, pl, 0, C_ASK + R_VARIANTS * k + i, &c);
+        if (!ok) t[k] = Custom{0, 0, 0, 0};
+    }
+    *ver = (u16)le16(bin + 4);
+    *pack = pk;
+    *plen = pl;
+    return true;
+}
+
 int ogg_packet(Clip* c, const u8** packet) {
     while (c->page < c->len) {
         const u8* p = c->data + c->page;

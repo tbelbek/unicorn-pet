@@ -40,6 +40,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 import routines  # noqa: E402  (question keys and the wording she uses)
 import parent  # noqa: E402
 import family  # noqa: E402
+import custom  # noqa: E402
 import voicebot  # noqa: E402
 
 VERSION = 1
@@ -535,7 +536,18 @@ class Handler(BaseHTTPRequestHandler):
                     self.send(404, {"error": "no such message"})
                 else:
                     self.send(200, body=data, ctype="audio/x-unicorn-pack")
-        elif path in ("/family/who", "/family/state", "/family/settings"):
+        elif path == "/v1/routines":
+            if self.authorised():
+                try:
+                    ver = int(q.get("ver", [""])[0])
+                except ValueError:
+                    return self.send(400, {"error": "ver"})
+                data = self.custom.file(ver)
+                if data is None:
+                    self.send(404, {"error": "no such version"})
+                else:
+                    self.send(200, body=data, ctype="application/x-unicorn-custom")
+        elif path in ("/family/who", "/family/state", "/family/settings", "/family/routines"):
             self.fam.route(self, path[8:])
         elif path == "/v1/photo":
             if self.authorised():
@@ -590,7 +602,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path.startswith("/family/"):     # the family page's front, from the home server (family.py)
             return self.fam.route(self, path[8:]) if path[8:] in ("pair", "heart", "voice", "photo", "forget",
-                                                                         "settings") \
+                                                                         "settings", "routines") \
                 else self.send(404, {"error": "not found"})
         if path == "/v1/status":
             if self.authorised() and (b := self.body(64_000)) is not None:
@@ -602,6 +614,7 @@ class Handler(BaseHTTPRequestHandler):
                         state = parent.toy_report(state, report)
                         extra = self.bot.status(state, report)   # a voice message to offer, "Dinlendi" to tell
                         extra.update(family.photo_status(state, report))
+                        extra.update(custom.status(state, report))
                         self.store.save(state)
                 except (ValueError, TypeError, AttributeError) as e:  # a payload of the wrong shape: 400, not a dropped line
                     return self.send(400, {"error": str(e)})
@@ -627,7 +640,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.tv_sample(wav, pcm, when)
         key = self.headers.get("X-Question", "")
         kind = "open" if path == "/v1/journal" else self.headers.get("X-Kind", "")
-        if key != "HAPPY" and key not in routines.QUESTIONS or kind not in ("yesno", "open"):
+        if (key != "HAPPY" and key not in routines.QUESTIONS and key not in custom.KEYS or kind not in ("yesno", "open")
+                or key in custom.KEYS and kind != "yesno"):
             return self.send(400, {"error": "X-Question / X-Kind"})
         try:
             text = hear(self.whisper, wav, pcm)
@@ -754,7 +768,10 @@ def serve(cfg, whisper, port, max_connections=MAX_CONNECTIONS):
     Handler.cfg, Handler.whisper = cfg, whisper
     Handler.store, Handler.auth = parent.Store(cfg["state"]), parent.Auth(cfg.get("parent_pin", ""))
     Handler.bot = voicebot.VoiceBot(cfg, Handler.store)
-    Handler.fam = family.Family(cfg, Handler.store, Handler.bot)   # /family/*: off without personal.json family.key
+    custom.load_key()
+    Handler.custom = custom.Builder(Handler.store, cfg["state"].parent / "custom.bin",
+                                    cfg.get("spoken", {}).get("tr", cfg.get("name", "")))
+    Handler.fam = family.Family(cfg, Handler.store, Handler.bot, Handler.custom)   # /family/*: off without family.key
     return Server(("0.0.0.0", port), Handler, max_connections)
 
 

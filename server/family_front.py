@@ -163,7 +163,7 @@ class Handler(BaseHTTPRequestHandler):
         if path in STATIC:
             name, ctype = STATIC[path]
             return self.send(200, body=(WEB / name).read_bytes(), ctype=ctype)
-        if path in ("/api/state", "/api/settings"):
+        if path in ("/api/state", "/api/settings", "/api/routines"):
             t = self.token()
             if not t:
                 return self.send(401, {"error": "pair"})
@@ -188,7 +188,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, {"ok": True}, headers=[(
                 "Set-Cookie", f"{COOKIE}={obj['token']}; Path=/; Max-Age={TOKEN_S}; Secure; HttpOnly; SameSite=Lax")])
         op = {"/api/heart": "heart", "/api/voice": "voice", "/api/photo": "photo", "/api/forget": "forget",
-              "/api/settings": "settings"}.get(path)
+              "/api/settings": "settings", "/api/routines": "routines"}.get(path)
         if not op:
             return self.refuse(404, "not found")
         t = self.token()
