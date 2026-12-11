@@ -66,7 +66,8 @@ enum Scene { SC_EGG, SC_HATCH, SC_HOME, SC_EAT, SC_PLAY, SC_WASH, SC_SLEEP, SC_I
              SC_MARBLE, SC_BALLOON,                                  // two more tilt games in the toy box
              SC_MATH,                                                // adding and taking away
              SC_PAIRS,                                               // find the pairs (memory cards)
-             SC_LETTER, SC_SPELL };                                  // Turkish only: hear a letter / build a word
+             SC_LETTER, SC_SPELL,                                    // Turkish only: hear a letter / build a word
+             SC_VOLLEY };                                            // volleyball with a friend over a net
 // The mirror's colour tiles: one per egg's unicorn, two either side of her (left column first, top to bottom).
 enum { LOOK_TILE = 60, LOOK_Y0 = 130, LOOK_DY = 100, LOOK_XL = 4, LOOK_XR = SCREEN_W - 4 - LOOK_TILE };
 inline int look_at(int x, int y) {         // the tile under a touch, or -1
@@ -79,7 +80,7 @@ inline bool tilt_game(int sc) { return sc == SC_CLOUD || sc == SC_MARBLE || sc =
 // the house on both. TOY_LOVE is no game: "I love mum and dad", counted for the parents (Save.love). The letter
 // games speak Turkish: their tiles show only with Turkish as the language (Game::toy_shown).
 enum Toy { TOY_STARS, TOY_MUSIC, TOY_DRESS, TOY_MATH, TOY_PAIRS, TOY_LOVE,   // page one
-           TOY_CLOUD, TOY_MARBLE, TOY_BALLOON, TOY_LETTER, TOY_SPELL,       // page two
+           TOY_CLOUD, TOY_MARBLE, TOY_BALLOON, TOY_VOLLEY, TOY_LETTER, TOY_SPELL,   // page two
            TOY_PAGE, TOY_HOME, TOY_COUNT, TOY_PER_PAGE = 6 };
 inline bool toy_on(int i, int page) { return i >= TOY_PAGE || (i < TOY_PER_PAGE) == (page == 0); }
 inline void toy_at(int i, int* cx, int* cy) {   // a tile's centre: two rows of three, then the arrow and the house
@@ -228,6 +229,11 @@ enum {
     // roll-the-ball: speeds in 1/16 px a step; the tilt is the push, an eighth of the speed rubs off every step
     MARBLE_Y = 300, MARBLE_X0 = 40, MARBLE_X1 = 328, MARBLE_ACC = 64, MARBLE_CATCH = 18, MARBLE_REST = 6,
     BALLOON_Y = 290, BALLOON_SPEED = 20, RING_AT = BALLOON_Y - 8,   // balloon ride: the tilt is the wind (px a step)
+    // volleyball: a friend knocks the ball over, a tap as it comes down knocks it back (ms); six balls a round,
+    // slower for the first two, quicker only while a rally holds; a star for four
+    VOLLEY_BALLS = 6, VOLLEY_FLY = 2000, VOLLEY_FAST = 1400, VOLLEY_FASTER = 150, VOLLEY_EARLY = 600,
+    VOLLEY_LATE = 250, VOLLEY_DROP = 1200, VOLLEY_READY = 1000, VOLLEY_HOP = 400, VOLLEY_STAR = 4,
+    VOLLEY_GY = 346, VOLLEY_HX = 114, VOLLEY_HY = 253,   // her feet; over her head, where the ball is met
     TILT_DEAD = 10,                      // |tilt| within this steers by touch (a toy held still is never level)
     GREET_MS = 2000,                     // after a real break she greets you (stretch or yawn)
     EVENING_MIN = 17 * 60, NIGHT_MIN = 20 * 60, MORNING_MIN = 7 * 60,   // minute of the day
@@ -434,6 +440,12 @@ struct Game {
     u16 wx_day;                            // the local day the morning's weather card was shown
     u32 wx_card_at;
     u32 m_wrong_at, m_right_at, m_done_at;
+    // volleyball: v_n the ball of the round (1..), v_got the ones she knocked back (bits), v_t ms into the stage,
+    // v_fly this flight's length, v_from where the incoming flight was when she met it
+    enum { VS_READY, VS_IN, VS_OUT, VS_DROP };
+    u8 v_stage, v_n, v_hits, v_streak, v_got;
+    u16 v_fly, v_from;
+    u32 v_t, v_hop_at, v_done_at;
     u8 notes[NOTES];
     u32 visit_due, visit_start, last_note_ms, echo_next, tilt_at, dress_at, land_cue_at, voice_at, voice_line_at[V_COUNT];
     i16 cloud_x, cloud_vx, tilt, tilt_f;   // cloud_vx: this step's move, so render() glides between steps
@@ -727,6 +739,8 @@ public:
     bool match_due();                      // time for a match on the TV (consumes a random number)
     void math_new();                       // the next sum, at m_level (0: to 5, 1: to 10, 2: to 20)
     void math_answer(int i);
+    void volley_tap();
+    void volley_next(bool back);
     void pairs_new();                      // a fresh deal: 6, 8 or 12 cards by p_level
     void pairs_flip(int i);                // a card touched
     void letter_new();                     // the next letter to hear (l_level: 10, 19 or all 28 letters)

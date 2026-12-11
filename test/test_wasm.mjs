@@ -214,7 +214,7 @@ test("the letter game says its letter through SFX_SAY and a letters.bin clip", (
   hatch();
   tapMenu(1);
   w.up_input(IN.TOUCH, 126, 380);          // page two
-  w.up_input(IN.TOUCH, 68, 264);           // its fourth tile: the letters
+  w.up_input(IN.TOUCH, 184, 264);          // its fifth tile: the letters (the volleyball is fourth)
   assert.ok(w.up_tick(0) & 8, "a sound");
   assert.equal(w.up_take_sfx(), w.up_sfx_say(), "SFX_SAY");
   const clip = w.up_taken_clip();

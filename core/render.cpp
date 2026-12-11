@@ -1261,11 +1261,20 @@ static void balloon(const Game& g, int cx, int top, int s) {
     art(BALLOON, 16, "awrbd", cols, cx - 13 * s / 2, top, s);
 }
 
+// a volleyball: white with a blue and a yellow panel (r 13 in play, bigger on its tile)
+static void volleyball(int x, int y, int r) {
+    ellipse(x, y, r, r, INK);
+    fill(x - r * 12 / 13, y - r * 4 / 13, x + r * 12 / 13, y - r / 13, rgb(0x2E, 0x6B, 0xE6));
+    fill(x - r * 10 / 13, y + r * 3 / 13, x + r * 10 / 13, y + r * 6 / 13, YELLOW);
+}
+
 // Three to a row (the tilt games share the second), the way home below: 104 px tiles, clear of the round corners.
 static void scene_toys(const Game& g) {
-    // -1 the balloon, -2 the sums, -3 the pairs (two cards), -4 the page arrow, -5 letters, -6 spelling
-    static const int icons[TOY_COUNT] = {IC_STAR, IC_NOTE, IC_MIRROR, -2, -3, IC_HEART, IC_CLOUD, IC_BALL, -1, -5, -6,
-                                         -4, IC_HOUSE};
+    // -1 the balloon, -2 the sums, -3 the pairs (two cards), -4 the page arrow, -5 letters, -6 spelling,
+    // -7 the volleyball
+    static const int icons[TOY_COUNT] = {IC_STAR, IC_NOTE, IC_MIRROR, -2, -3, IC_HEART, IC_CLOUD, IC_BALL, -1, -7, -5,
+                                         -6, -4, IC_HOUSE};
+    static_assert(TOY_VOLLEY == 9 && TOY_HOME == 13, "the icons above follow enum Toy");
     header(g, T(S_TOYS), true);
     u16 pink = rgb(0xFF, 0x7A, 0xB8);
     for (int i = 0; i < TOY_COUNT; i++) {
@@ -1302,6 +1311,7 @@ static void scene_toys(const Game& g) {
                 fill(cx - 10 + k * 16, cy + 36, cx - 4 + k * 16, cy + 42, k == g.toy_page ? INK : TRACK);
         }
         else if (icons[i] == -1) balloon(g, cx, cy - 8 * (scale - 2) + bob, scale - 2);
+        else if (icons[i] == -7) volleyball(cx, cy + bob, 34);
         else icon(icons[i], scale, cx - UP_ICON_W * scale / 2, cy - UP_ICON_H * scale / 2 + bob);
     }
     particles(g);                          // the love button's hearts
@@ -2992,10 +3002,8 @@ static void sport_ball(int kind, int x, int y) {
     if (kind == 0) {                       // basketball
         ellipse(x, y, 13, 13, rgb(0xF0, 0x7A, 0x22));
         fill(x - 13, y - 1, x + 13, y + 1, FRAME); fill(x - 1, y - 13, x + 1, y + 13, FRAME);
-    } else if (kind == 1) {                // volleyball
-        ellipse(x, y, 13, 13, INK);
-        fill(x - 12, y - 4, x + 12, y - 1, rgb(0x2E, 0x6B, 0xE6)); fill(x - 10, y + 3, x + 10, y + 6, YELLOW);
-    } else {                               // football
+    } else if (kind == 1) volleyball(x, y, 13);
+    else {                               // football
         ellipse(x, y, 13, 13, INK);
         fill(x - 4, y - 4, x + 4, y + 4, BLACK);
         fill(x - 13, y - 2, x - 9, y + 3, BLACK); fill(x + 9, y - 2, x + 13, y + 3, BLACK);
@@ -3044,6 +3052,58 @@ static void away_volley(const Game& g, int me, int f1, int f2, u32 t, int gy) {
     int x = lerp(x0, x1, q * 256 / 1200), y = ny + arc((u32)q, 1200, g.calm() ? 90 : 150);
     sport_ball(1, x, y);
 }
+// SC_VOLLEY: she on the left, a friend on the right, the net between; the row up top: the round's six balls.
+// Everything follows the game's stage clock (v_t), held at the stage's end so a ball never runs past it.
+static void volley_in(const Game& g, int t, int* x, int* y) {   // the incoming flight, t ms after the serve
+    int F = g.v_fly, lnx = VOLLEY_HX, rnx = 253, ny = VOLLEY_HY, h = g.calm() ? 70 : 110;   // apex clear of the row
+    if (t <= F) { *x = lerp(rnx, lnx, t * 256 / F); *y = ny + arc((u32)t, (u32)F, h); }
+    else { *x = lnx - (t - F) / 8; *y = ny + (t - F) / 3; }   // past her: on down
+}
+static void scene_volley(const Game& g) {
+    header(g, T(S_VOLLEY), true);
+    house_button();
+    int gy = VOLLEY_GY, me = g.look(), f1 = (me + 1) % UP_CHARS, mx = SCREEN_W / 2;
+    ellipse(mx, gy - 4, 176, 11, GROUND1);
+    ellipse(mx, gy - 6, 150, 11, GROUND2);
+    for (int i = 0; i < VOLLEY_BALLS; i++) {   // the round so far: knocked back, missed, still to come
+        int bx = mx - 85 + i * 34, by = HEADER_Y1 + 22;
+        bool over = i < g.v_n - 1 || (i == g.v_n - 1 && (g.v_done_at || g.v_stage >= Game::VS_OUT));
+        if (g.v_got >> i & 1) volleyball(bx, by, 11);
+        else if (over) ellipse(bx, by, 5, 5, TRACK);   // missed: a dot, no fuss
+        else ellipse(bx, by, 11, 11, TRACK);
+    }
+    u32 clock = g.clock_ms + g.acc_ms;
+    int stage = g.v_stage, t = (int)(g.v_t + (g.v_done_at ? 0 : g.acc_ms));
+    int lim = stage == Game::VS_READY ? VOLLEY_READY : stage == Game::VS_IN ? g.v_fly + VOLLEY_LATE :
+              stage == Game::VS_OUT ? g.v_fly : VOLLEY_DROP;
+    if (t > lim) t = lim;
+    int hop = g.calm() ? 10 : 26, since = g.v_hop_at ? (int)(clock - g.v_hop_at) : VOLLEY_HOP;
+    int jump = since < VOLLEY_HOP ? arc((u32)since, VOLLEY_HOP, hop) : 0;
+    int fj = stage == Game::VS_IN && t < 300 && !g.v_done_at ? arc((u32)t, 300, hop) : 0;   // her friend's knock
+    playmate(g, me, jump ? ST_HOP : blink(M_HAPPY, now(g), 0), (now(g) / 300) & 1, 8, gy + jump, 3, false, false);
+    playmate(g, f1, fj ? ST_HOP : blink(M_HAPPY, now(g), 1500), (now(g) / 300) & 1, 240, gy + fj, 3, true, false);
+    fill(mx - 2, gy - 120, mx + 2, gy, FRAME);   // the net
+    for (int k = 0; k < 5; k++) fill(mx - 1, gy - 118 + k * 10, mx + 1, gy - 112 + k * 10, INK);
+    fill(mx - 4, gy - 122, mx + 4, gy - 118, INK);
+    int x = 253, y = VOLLEY_HY, h = g.calm() ? 45 : 72;   // back over from higher up: a flatter arc
+    if (g.v_done_at) x = -100;             // the round is over: the ball is put away
+    else if (stage == Game::VS_READY) y += g.calm() ? 0 : wave(now(g), 800, 4);   // on her friend's nose
+    else if (stage == Game::VS_IN) volley_in(g, t, &x, &y);
+    else if (stage == Game::VS_OUT) {      // back over, from wherever she met it
+        int fx, fy;
+        volley_in(g, g.v_from, &fx, &fy);
+        x = lerp(fx, 253, t * 256 / g.v_fly);
+        y = lerp(fy, VOLLEY_HY, t * 256 / g.v_fly) + arc((u32)t, (u32)g.v_fly, h);
+    } else {                               // missed: down it drops, one little bounce, and it rolls off
+        int sx, sy;
+        volley_in(g, g.v_fly + VOLLEY_LATE, &sx, &sy);
+        x = sx - t / 20;
+        y = t < 400 ? lerp(sy, gy - 13, t * 256 / 400) : gy - 13 + arc((u32)(t - 400), 400, 18);
+    }
+    if (x > -50) volleyball(x, y, 13);
+    particles(g, HEADER_Y1);
+}
+
 // 7: football: she kicks the ball into the goal on the right past a friend in goal who dives the wrong way;
 // the net bulges, the ball rolls back to her feet
 static void away_football(const Game& g, int me, int f1, int f2, u32 t, int gy) {
@@ -3565,6 +3625,7 @@ void render_band(const Game& g, u16* buf, int y0, int y1) {
     case SC_MARBLE: scene_marble(g); break;
     case SC_BALLOON: scene_balloon(g); break;
     case SC_MATH: scene_math(g); break;
+    case SC_VOLLEY: scene_volley(g); break;
     case SC_PAIRS: scene_pairs(g); break;
     case SC_LETTER: scene_letter(g); break;
     case SC_SPELL: scene_spell(g); break;

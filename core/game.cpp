@@ -571,7 +571,7 @@ void Game::check_bedtime() {
     else if (scene == SC_LOUNGE) doze(false);                          // on the lounger: just lies back
     else if (scene == SC_TOYS || scene == SC_GAME || scene == SC_MUSIC || scene == SC_CLOUD || scene == SC_DRESS ||
              scene == SC_MARBLE || scene == SC_BALLOON || scene == SC_FEED || scene == SC_ALBUM || scene == SC_INFO ||
-             scene == SC_MATH || scene == SC_PAIRS || scene == SC_LETTER || scene == SC_SPELL)
+             scene == SC_MATH || scene == SC_PAIRS || scene == SC_LETTER || scene == SC_SPELL || scene == SC_VOLLEY)
         doze(true);                        // still playing at sleep time: the game ends, she nods off where she stands
 }
 
@@ -1369,6 +1369,40 @@ void Game::spell_pick(int i) {
     dirty = 1;
 }
 
+// Volleyball: any tap (or PWR) is a hop; one as the ball comes down over her knocks it back.
+void Game::volley_tap() {
+    if (v_done_at || (v_hop_at && clock_ms - v_hop_at < VOLLEY_HOP)) return;   // mid-hop: a hammered screen waits
+    v_hop_at = clock_ms ? clock_ms : 1;
+    dirty = 1;
+    if (v_stage != VS_IN || v_t + VOLLEY_EARLY < v_fly || v_t > (u32)v_fly + VOLLEY_LATE) return;   // a hop at nothing
+    v_hits++;
+    v_streak++;
+    v_got |= (u8)(1u << (v_n - 1));
+    v_from = (u16)v_t;
+    v_stage = VS_OUT;
+    v_t = 0;
+    burst(P_SPARKLE, VOLLEY_HX, VOLLEY_HY, 3);
+    cue(SFX_NOTE1 + (v_hits - 1) % 3);
+}
+
+// the ball is done with (back over the net, or rolled away): the friend sends the next, or the round is over
+void Game::volley_next(bool back) {
+    v_t = 0;
+    if (v_n >= VOLLEY_BALLS) {             // the round: a cheer, happier, a star for a good one
+        v_done_at = clock_ms ? clock_ms : 1;
+        s.stat[HAPPY] = (u16)clamp(s.stat[HAPPY] + TREAT_HAPPY);
+        if (v_hits >= VOLLEY_STAR) add_star();
+        burst(P_CONFETTI, SCREEN_W / 2, 200, 10);
+        cue(SFX_CHEER);
+        want_save = 1;
+        return;
+    }
+    v_n++;
+    v_stage = back ? VS_IN : VS_READY;     // knocked back: she returns it at once; a miss: she picks it up first
+    int f = VOLLEY_FLY - (v_streak >= 2 ? (v_streak - 1) * VOLLEY_FASTER : 0);
+    v_fly = (u16)(f < VOLLEY_FAST ? VOLLEY_FAST : f);
+}
+
 void Game::open_toy(int toy) {             // Oyna's toy box
     switch (toy) {
     case TOY_LETTER:
@@ -1457,6 +1491,15 @@ void Game::open_toy(int toy) {             // Oyna's toy box
         go(SC_BALLOON);
         break;
     }
+    case TOY_VOLLEY:                       // a friend serves after a moment
+        v_stage = VS_READY;
+        v_n = 1;
+        v_hits = v_streak = v_got = 0;
+        v_fly = VOLLEY_FLY;
+        v_from = 0;
+        v_t = v_hop_at = v_done_at = 0;
+        go(SC_VOLLEY);
+        break;
     case TOY_DRESS:
         preview = s.accessory;
         dress_page = (u8)(s.accessory ? (s.accessory - 1) / DRESS_PER_PAGE : 0);
@@ -1593,6 +1636,9 @@ void Game::mode_input(int type, int x, int y) {
         } else if (type == IN_NEXT) { sel = (u8)((sel + 1) % 3); dirty = 1; }
         else if (type == IN_SELECT) play_note(sel);
         else if (type == IN_SHAKE) { sel = (u8)((sel + 1) % 3); play_note(sel); }
+        break;
+    case SC_VOLLEY:                        // (BOOT and a shake do nothing: shaking is not hitting)
+        if (type == IN_TOUCH || type == IN_SELECT) volley_tap();
         break;
     case SC_CLOUD: case SC_MARBLE: case SC_BALLOON:
         if (type == IN_TOUCH) walk_to = (i16)(x < 123 ? 64 : x > 245 ? 304 : 184);   // steer by thirds
@@ -1739,7 +1785,7 @@ void Game::input(int type, int x, int y) {
         routine_input(type, x, y);
         break;
     case SC_TOYS: case SC_MUSIC: case SC_CLOUD: case SC_DRESS: case SC_MARBLE: case SC_BALLOON: case SC_MATH:
-    case SC_PAIRS: case SC_LETTER: case SC_SPELL:
+    case SC_PAIRS: case SC_LETTER: case SC_SPELL: case SC_VOLLEY:
         mode_input(type, x, y);
         break;
     case SC_WASH:                          // pop the foam puffs (the bath finishes either way)
@@ -2213,6 +2259,15 @@ void Game::step() {
         changed = true;
         break;
     }
+    case SC_VOLLEY:
+        if (v_done_at) break;
+        v_t += STEP_MS;
+        if (v_stage == VS_READY && v_t >= VOLLEY_READY) { v_stage = VS_IN; v_t = 0; cue(SFX_POP); }   // her serve
+        else if (v_stage == VS_IN && v_t > (u32)v_fly + VOLLEY_LATE) { v_stage = VS_DROP; v_t = 0; v_streak = 0; }
+        else if (v_stage == VS_OUT && v_t >= v_fly) { volley_next(true); if (!v_done_at) cue(SFX_POP); }
+        else if (v_stage == VS_DROP && v_t >= VOLLEY_DROP) volley_next(false);
+        changed = true;
+        break;
     case SC_SLEEP:
         if (!tucked && scene_ms >= TUCK_MS) { tucked = 1; tuck_ms = TUCK_MS; burst(P_HEART, 150, 250, 2); }
         if (dream()) changed = true;
@@ -2340,7 +2395,7 @@ void Game::scene_timers() {
     case SC_PLAY:   if (scene_ms >= CELEBRATE_MS) go(SC_HOME); break;
     case SC_FEED:   if (scene_ms >= FEED_PICK_MS) eat(sel); break;
     case SC_TOYS: case SC_MUSIC: case SC_CLOUD: case SC_DRESS: case SC_MARBLE: case SC_BALLOON: case SC_MATH:
-    case SC_PAIRS: case SC_LETTER: case SC_SPELL:
+    case SC_PAIRS: case SC_LETTER: case SC_SPELL: case SC_VOLLEY:
         if (scene == SC_SPELL && w_done_at) { if (clock_ms - w_done_at >= MATH_DONE_MS) go(SC_HOME); break; }
         if (scene == SC_SPELL && w_word_at && clock_ms - w_word_at >= SPELL_NEXT_MS) {
             if (++w_n < SPELL_ROUND) spell_new();
@@ -2356,6 +2411,7 @@ void Game::scene_timers() {
             }
             break;
         }
+        if (scene == SC_VOLLEY && v_done_at) { if (clock_ms - v_done_at >= MATH_DONE_MS) go(SC_HOME); break; }
         if (scene == SC_PAIRS && p_done_at) { if (clock_ms - p_done_at >= PAIRS_DONE_MS) go(SC_HOME); break; }
         if (scene == SC_PAIRS && p_peek_at && clock_ms - p_peek_at >= PAIRS_PEEK_MS) {   // not a pair: back over
             p_up &= (u16)~(1u << p_first | 1u << p_second);

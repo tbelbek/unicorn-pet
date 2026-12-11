@@ -2144,6 +2144,7 @@ TEST(roll_the_ball) {
     tap_menu(g, MENU_PLAY);
     g.tick(100);
     shot(g, "24_toy_box");
+    { int cx, cy; toy_at(TOY_PAGE, &cx, &cy); Game p = g; p.input(IN_TOUCH, cx, cy); p.tick(100); shot(p, "24b_toy_box_two"); }
     tap_toy(g, TOY_MARBLE);
     EQ(g.scene, SC_MARBLE);
     int stats[NSTATS];
@@ -2243,6 +2244,75 @@ TEST(balloon_ride) {
     EQ(h.scene, SC_BALLOON);
     h.tick(200);
     EQ(h.scene, SC_HOME);
+}
+
+TEST(volleyball) {
+    Game g = hatched();
+    tap_menu(g, MENU_PLAY);
+    g.s.lang = LANG_EN;                    // no letter games: the volleyball still has its tile on page two
+    CHECK(g.toy_shown(TOY_PAGE) && !g.toy_shown(TOY_VOLLEY));
+    tap_toy(g, TOY_VOLLEY);
+    EQ(g.scene, SC_VOLLEY);
+    EQ(g.v_stage, Game::VS_READY); EQ(g.v_n, 1);
+    u16 stars = g.s.stars;
+    run(g, VOLLEY_READY);
+    EQ(g.v_stage, Game::VS_IN);            // her friend serves
+    g.input(IN_NEXT, 0, 0); g.input(IN_SHAKE, 0, 0);
+    EQ(g.v_hop_at, 0u);                    // BOOT and a shake: no hop
+    run(g, VOLLEY_FLY - VOLLEY_EARLY - 200);
+    g.input(IN_TOUCH, 100, 300);           // too early: a hop at nothing
+    CHECK(g.v_hop_at != 0); EQ(g.v_stage, Game::VS_IN);
+    run(g, 300);
+    g.input(IN_TOUCH, 100, 300);           // in time, but still mid-hop: a hammered screen waits
+    EQ(g.v_stage, Game::VS_IN);
+    run(g, 200);
+    g.input(IN_TOUCH, 100, 300);
+    EQ(g.v_stage, Game::VS_OUT); EQ(g.v_hits, 1); EQ(g.v_got, 1);
+    { int c = cue_after(g); EQ(c, SFX_NOTE1); }
+    run(g, VOLLEY_FLY);
+    EQ(g.v_stage, Game::VS_IN); EQ(g.v_n, 2);   // knocked back at once
+    run(g, VOLLEY_FLY + VOLLEY_LATE + 100);
+    EQ(g.v_stage, Game::VS_DROP); EQ(g.v_streak, 0);   // missed: it drops, no fuss
+    shot(g, "28d_volley_miss");
+    run(g, VOLLEY_DROP);
+    EQ(g.v_stage, Game::VS_READY); EQ(g.v_n, 3);
+    g.input(IN_TOUCH, 100, 300);           // a tap while she picks it up: a hop, nothing else
+    EQ(g.v_stage, Game::VS_READY);
+
+    Game r = hatched();                    // a whole round, each ball met as it comes down
+    tap_menu(r, MENU_PLAY); tap_toy(r, TOY_VOLLEY);
+    u16 rs = r.s.stars;
+    int fastest = VOLLEY_FLY;
+    for (int n = 0; r.scene == SC_VOLLEY && n < 600; n++) {
+        if (r.v_stage == Game::VS_IN && r.v_t + 300 >= r.v_fly) r.input(IN_TOUCH, 200, 300);
+        if (r.v_fly < fastest) fastest = r.v_fly;
+        if (r.v_n == 4 && r.v_stage == Game::VS_OUT && r.v_t == 500) shot(r, "28d_volley");
+        r.tick(100);
+    }
+    EQ(r.scene, SC_HOME);
+    EQ(r.v_hits, VOLLEY_BALLS); EQ(r.v_got, (1 << VOLLEY_BALLS) - 1);
+    EQ(r.s.stars, rs + 1);
+    CHECK(fastest < VOLLEY_FLY && fastest >= VOLLEY_FAST);   // a rally gets quicker, within reason
+
+    Game a = hatched();                    // every other ball: three, no star, and never quicker
+    tap_menu(a, MENU_PLAY); tap_toy(a, TOY_VOLLEY);
+    u16 as = a.s.stars;
+    for (int n = 0; a.scene == SC_VOLLEY && n < 600; n++) {
+        CHECK(a.v_fly == VOLLEY_FLY);
+        if (a.v_stage == Game::VS_IN && a.v_t + 200 == a.v_fly && a.v_n % 2) a.input(IN_TOUCH, 200, 300);
+        if (a.v_done_at) EQ(a.v_hits, 3);
+        a.tick(100);
+    }
+    EQ(a.scene, SC_HOME); EQ(a.v_got, 0x15); EQ(a.s.stars, as);
+
+    Game w = hatched();                    // nobody plays: home once it has been quiet a while, no star
+    tap_menu(w, MENU_PLAY); tap_toy(w, TOY_VOLLEY);
+    run(w, MODE_IDLE_MS + 200);
+    EQ(w.scene, SC_HOME); EQ(w.v_hits, 0); EQ(w.v_done_at, 0u); EQ(w.s.stars, stars);
+    Game hb = hatched();                   // the house
+    tap_menu(hb, MENU_PLAY); tap_toy(hb, TOY_VOLLEY);
+    hb.input(IN_TOUCH, HOUSE_X0 + 10, HOUSE_Y1 - 10);
+    EQ(hb.scene, SC_HOME); EQ(hb.v_hop_at, 0u);
 }
 
 TEST(modes_end_when_time_is_up) {
@@ -4729,7 +4799,7 @@ int main() {
         T(egg_choice_persists), T(picker_does_not_age), T(legacy_egg_keeps_identity), T(foam_puffs_pop_once),
         T(wash_without_help_ends_the_same), T(butterfly_visits_quietly), T(toy_box_routes),
         T(music_garden_echoes_the_tune_once), T(dress_up_roundtrip), T(accessory_follows_every_pose),
-        T(tilt_a_cloud), T(roll_the_ball), T(balloon_ride), T(modes_end_when_time_is_up), T(review_fixes_feature_round),
+        T(tilt_a_cloud), T(roll_the_ball), T(balloon_ride), T(volleyball), T(modes_end_when_time_is_up), T(review_fixes_feature_round),
         T(calendar_reads_the_wall_clock), T(greeting_after_a_real_break), T(tuck_in_then_dreams),
         T(old_unix_return_time_falls_back), T(album_fills_one_picture_per_cared_day),
         T(garden_grows_with_cared_days), T(dreams_follow_her_day_and_vary),
