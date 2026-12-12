@@ -76,13 +76,25 @@ bool wifi_join(const WifiNet* nets, int n) {
     bool ok = radio_users > 0 && WiFi.status() == WL_CONNECTED;
     if (!ok) {
         WiFi.mode(WIFI_STA);
-        for (int i = 0; i < n && !ok; i++) {
-            WiFi.begin(nets[i].ssid, nets[i].pass);
-            uint32_t t0 = millis();
-            while (WiFi.status() != WL_CONNECTED && millis() - t0 < 8000) delay(200);
-            ok = WiFi.status() == WL_CONNECTED;
-            if (!ok) WiFi.disconnect(false);
+        // With more than one known: a scan first (~1.5 s), and the ones in range are tried before the rest, so a
+        // network far away (one added for a trip) does not cost every join here 8 s. The rest still follow: a
+        // hidden network never shows in a scan.
+        bool near[WIFI_KNOWN_MAX] = {};
+        if (n > 1) {
+            int found = WiFi.scanNetworks(false, false, false, 120);
+            for (int i = 0; i < found; i++)
+                for (int k = 0; k < n && k < WIFI_KNOWN_MAX; k++) near[k] |= WiFi.SSID(i) == nets[k].ssid;
+            WiFi.scanDelete();
         }
+        for (int pass = n > 1 ? 0 : 1; pass < 2 && !ok; pass++)
+            for (int i = 0; i < n && !ok; i++) {
+                if (n > 1 && (i >= WIFI_KNOWN_MAX || near[i] != (pass == 0))) continue;
+                WiFi.begin(nets[i].ssid, nets[i].pass);
+                uint32_t t0 = millis();
+                while (WiFi.status() != WL_CONNECTED && millis() - t0 < 8000) delay(200);
+                ok = WiFi.status() == WL_CONNECTED;
+                if (!ok) WiFi.disconnect(false);
+            }
         if (ok) WiFi.setSleep(WIFI_PS_MIN_MODEM);   // modem sleep keeps the association (no light sleep then)
         else if (!radio_users) WiFi.mode(WIFI_OFF);
     }
