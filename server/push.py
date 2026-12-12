@@ -11,6 +11,7 @@ import hmac
 import json
 import os
 import struct
+import sys
 import time
 import urllib.error
 import urllib.parse
@@ -134,7 +135,9 @@ def send(key, sub, message, sub_claim, topic="", ttl=86400, opener=None):
         with (opener or _open)(req, timeout=15) as r:
             return r.status
     except urllib.error.HTTPError as e:
-        with e:
-            return e.code
+        with e:                            # the service's reason (Apple: {"reason": ...}) into the log; no secrets
+            why = e.read(200).decode(errors="replace").replace("\n", " ")
+        print(f"push: {urllib.parse.urlsplit(s['endpoint']).netloc} {e.code} {why}", file=sys.stderr, flush=True)
+        return e.code
     except OSError:
         return -1
