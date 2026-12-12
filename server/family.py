@@ -11,6 +11,7 @@ Routes (POST unless noted; all need X-Family-Key; all but pair need X-Family-Dev
   heart {n}    voice (body: the recording, X-Audio-Type: demuxer)    photo (body: JPEG)    forget
   GET settings -> the parent page's settings (Oyuncak, Rutinler)    settings {patch} -> saved as from the parent page
   GET routines / routines {slot, routine} (custom.py)    push {subscription} -> this phone's notifications (push.py)
+  GET wifi / wifi {add, pass} | {del} -> the toy's WiFi networks (wifi.py)
 """
 import hashlib
 import hmac
@@ -26,6 +27,7 @@ from pathlib import Path
 import parent
 import custom  # noqa: E402
 import push  # noqa: E402
+import wifi  # noqa: E402
 import voicebot
 
 LABEL_MAX = 24
@@ -240,6 +242,25 @@ class Family:
             with self.store.lock:
                 st = self.store.load()
             return h.send(200, custom.view(st, self.routines.busy()))
+        if op == "wifi" and h.command == "GET":
+            with self.store.lock:
+                return h.send(200, wifi.view(self.store.load()))
+        if op == "wifi":                   # {"add": ssid, "pass": p} | {"del": ssid} | {"cancel": ssid}; never logged
+            raw = h.body(1000)
+            if raw is None:
+                return
+            try:
+                req = json.loads(raw)
+                with self.store.lock:
+                    st = self.store.load()
+                    wifi.change(st, req)
+                    self.store.save(st)
+                    view = wifi.view(st)
+            except ValueError as e:
+                return h.send(400, {"error": str(e)})
+            what = "added" if "add" in req else "forgotten" if "del" in req else "taken back"
+            log(f"wifi: a network {what} by {who['label']}")
+            return h.send(200, view)
         if op == "forget":
             forget(self.store, who["h"])
             log(f"a phone unpaired itself: {who['label']}")

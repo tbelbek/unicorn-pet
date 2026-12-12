@@ -12,6 +12,12 @@ void wifi_setup_begin(up::Game& game);    // load the saved list and show it in 
 void wifi_setup_poll(up::Game& game, uint32_t now_ms, uint32_t flags);   // every loop, main task
 bool wifi_setup_busy();                   // the setup holds the radio (no sync, no light sleep)
 int wifi_known(WifiNet* out, int max);    // saved + built-in networks, saved first, no duplicates
+int wifi_saved_n();                       // how many of wifi_known()'s are saved ones (the rest: built in)
+// A change from the family page (net.cpp, via the listener), on the main task: add (or replace) a network, or
+// forget one. False: not now (the parent's own setup is under way), ask again later. Never touches the network
+// she is on right now (a typo there would strand her away from the listener), nor adds past WIFI_SAVED_MAX.
+struct WifiOp { uint8_t del; WifiNet net; uint32_t seq; };
+bool wifi_remote(up::Game& game, const WifiOp& op);
 // For the background tasks (clock sync, firmware update), with a copy of wifi_known() made on the main
 // task: join the first of nets that answers (station mode, up to 15 s), and switch the radio off again.
 // The link is shared and counted: the radio goes off when the last task leaves. Refused (false) while the

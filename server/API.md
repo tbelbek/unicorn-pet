@@ -176,6 +176,21 @@ subscription on every visit once allowed. Only https endpoints of FCM, Apple, Mo
 are accepted and contacted, without following redirects; a 404/410 forgets the subscription. iPhone: web push only
 in the page added to the Home Screen, which has its own cookies (pair again there).
 
+### The toy's WiFi networks from the family page (added)
+- `/v1/status` carries `"wifi": {"nets": [{"ssid": "...", "fixed": true?}], "on": "<the network she is on>",
+  "seq": n}`: the networks she knows (names only; `fixed` = built in through secrets.h) and the last change from
+  the page she has applied (RAM only: 0 after a boot). A toy that never sends it gets no changes.
+- The reply carries `"wifi": [{"seq": n, "add": ssid, "pass": p} | {"seq": n, "del": ssid}]`, every change she has
+  not reported yet, in order (at most 6). She applies them on her main task (add = add or replace, newest first;
+  forgetting an absent one is nothing), then reports the highest seq. A change waits on the Mac (`server/wifi.py`)
+  until then, and a week at most; the password is gone from the Mac once she has it.
+- Refused on both ends: the network she is on right now (forgetting it or a new password, a typo, would strand her
+  away from the listener; only she can fix that), a built-in one, more than 5 saved. Not joined from here: the page
+  says "henüz denenmedi" until she reports being on it.
+- Family page: `GET /api/wifi` → `{known, nets: [{ssid, fixed, untested}], on, seen, pending: [{op, ssid}], max}`
+  (never a password); `POST /api/wifi` `{"add": ssid, "pass": p}` | `{"del": ssid}` | `{"cancel": ssid}` (take
+  back what still waits).
+
 ## The family page (added)
 Voice, hearts and a photo from any phone. Two halves, so this Mac is never opened to the web:
 - **The front** (server/family_front.py, standard library only) runs on the home server with the Cloudflare

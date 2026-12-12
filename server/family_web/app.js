@@ -230,6 +230,7 @@ $("gear").addEventListener("click", async () => {
   $("app").hidden = $("gear").hidden = true;
   $("settings").hidden = false;
   call("GET", "/api/routines").then(drawCustoms).catch((err) => flash(err.message));
+  call("GET", "/api/wifi").then(drawWifi).catch(() => {});
   scrollTo(0, 0);
 });
 $("setform").addEventListener("submit", async (e) => {
@@ -300,6 +301,46 @@ $("customform").addEventListener("submit", async (e) => {
     $("customform").hidden = true;
     drawCustoms(d);
     flash("Kaydedildi ✓ Ses hazırlanınca oyuncak alır.");
+  } catch (err) { flash(err.message); }
+});
+
+// The toy's WiFi networks: as it last reported them, and the changes still on their way to it.
+function ago(t) {
+  const m = Math.round((Date.now() / 1000 - t) / 60);
+  return m < 2 ? "az önce" : m < 120 ? m + " dk önce" : Math.round(m / 60) + " saat önce";
+}
+function drawWifi(d) {
+  $("wifi").hidden = !d.known;               // an older toy reports none: nothing to change from here
+  if (!d.known) return;
+  $("wifiseen").textContent = "Oyuncağın son bildirdiği: " + ago(d.seen);
+  const wait = Object.fromEntries(d.pending.map((p) => [p.ssid, p.op]));
+  const rows = d.nets.map((n) => ({ ...n, op: wait[n.ssid] }));
+  for (const p of d.pending) if (p.op === "add" && !d.nets.some((n) => n.ssid === p.ssid)) rows.push({ ssid: p.ssid, op: "add" });
+  $("wifinets").replaceChildren(...rows.map((n) => {
+    const box = el("div", { className: "custom" });
+    const tags = [n.ssid === d.on && "şu an bağlı ✓", n.fixed && "gömülü", n.untested && !n.op && "henüz denenmedi",
+                  n.op === "add" && "oyuncağa gidiyor…", n.op === "del" && "silinecek…"].filter(Boolean);
+    box.append(el("p", { textContent: n.ssid }), el("p", { className: "hint", textContent: tags.join(" · ") }));
+    const act = n.op ? "Geri al" : !n.fixed && n.ssid !== d.on ? "Sil" : "";
+    if (act) {
+      const b = el("button", { type: "button", className: "soft", textContent: act });
+      b.addEventListener("click", async () => {
+        if (b.textContent === "Sil") { b.textContent = "Emin misiniz? Sil"; return; }
+        try { drawWifi(await post("/api/wifi", n.op ? { cancel: n.ssid } : { del: n.ssid })); }
+        catch (err) { flash(err.message); }
+      });
+      box.append(b);
+    }
+    return box;
+  }));
+}
+$("wifiform").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = $("wifiform").elements;
+  try {
+    drawWifi(await post("/api/wifi", { add: f.ssid.value, pass: f.pass.value }));
+    f.ssid.value = f.pass.value = "";
+    flash("Eklendi ✓ Oyuncak bir sonraki bağlanışında alır.");
   } catch (err) { flash(err.message); }
 });
 

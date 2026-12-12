@@ -41,6 +41,7 @@ import routines  # noqa: E402  (question keys and the wording she uses)
 import parent  # noqa: E402
 import family  # noqa: E402
 import custom  # noqa: E402
+import wifi  # noqa: E402
 import push  # noqa: E402
 import voicebot  # noqa: E402
 
@@ -548,7 +549,7 @@ class Handler(BaseHTTPRequestHandler):
                     self.send(404, {"error": "no such version"})
                 else:
                     self.send(200, body=data, ctype="application/x-unicorn-custom")
-        elif path in ("/family/who", "/family/state", "/family/settings", "/family/routines"):
+        elif path in ("/family/who", "/family/state", "/family/settings", "/family/routines", "/family/wifi"):
             self.fam.route(self, path[8:])
         elif path == "/v1/photo":
             if self.authorised():
@@ -603,7 +604,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path.startswith("/family/"):     # the family page's front, from the home server (family.py)
             return self.fam.route(self, path[8:]) if path[8:] in ("pair", "heart", "voice", "photo", "forget",
-                                                                         "settings", "routines", "push") \
+                                                                         "settings", "routines", "push", "wifi") \
                 else self.send(404, {"error": "not found"})
         if path == "/v1/status":
             if self.authorised() and (b := self.body(64_000)) is not None:
@@ -616,6 +617,7 @@ class Handler(BaseHTTPRequestHandler):
                         extra = self.bot.status(state, report)   # a voice message to offer, "Dinlendi" to tell
                         extra.update(family.photo_status(state, report))
                         extra.update(custom.status(state, report))
+                        extra.update(wifi.status(state, report))
                         hearts = family.photo_hearts(state, report)
                         self.store.save(state)
                 except (ValueError, TypeError, AttributeError) as e:  # a payload of the wrong shape: 400, not a dropped line

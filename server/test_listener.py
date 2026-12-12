@@ -27,6 +27,7 @@ import family as F
 import family_front as FF
 import custom as C
 import push as W
+import wifi as WF
 import voice as V
 
 YES = ["evet", "Evet.", "Evet fırçaladım", "EVET!", "eveeet", "Evet, fırçaladım.", "hı hı", "Hı hı.", "Hıhı",
@@ -1014,6 +1015,60 @@ class FamilyPage(unittest.TestCase):
         self.assertEqual(self.store.load()["rev"], rev + 1)        # none of them saved
         self.assertEqual(self.req("POST", "/api/settings", {"volume": 2}, cookie=ck, origin=False)[0], 403)
         self.assertEqual(self.req("GET", "/api/settings")[0], 401)
+
+    def test_the_toys_wifi_from_the_page(self):
+        ck = self.paired()
+        get = lambda: json.loads(self.req("GET", "/api/wifi", cookie=ck)[2])
+        post = lambda body: self.req("POST", "/api/wifi", body, cookie=ck)
+        self.assertFalse(get()["known"])                     # no report yet (or an older toy): nothing to change
+        self.assertEqual(post({"add": "Nine", "pass": "12345678"})[0], 400)
+        report = {"wifi": {"nets": [{"ssid": "Ev"}, {"ssid": "Okul", "fixed": True}], "on": "Ev", "seq": 0}}
+        with self.store.lock:
+            state = self.store.load()
+            self.assertEqual(WF.status(state, report), {})   # nothing waiting
+            self.store.save(state)
+        d = get()
+        self.assertEqual((d["known"], d["on"], [n["ssid"] for n in d["nets"]], d["pending"]), (True, "Ev", ["Ev", "Okul"], []))
+        for bad in ({"add": "Nine", "pass": "kısa"}, {"add": "Nine", "pass": "x" * 64}, {"add": "", "pass": ""},
+                    {"add": "x" * 33}, {"add": "a\nb"}, {"add": "Ev", "pass": "yenisifre1"},   # the one she is on
+                    {"del": "Ev"}, {"del": "Okul"}, {"add": "N", "del": "N"}, ["Nine"]):
+            self.assertEqual(post(bad)[0], 400, bad)
+        st, _, body = post({"add": "Nine", "pass": "anneanne1"})
+        self.assertEqual(st, 200)
+        self.assertEqual(json.loads(body)["pending"], [{"op": "add", "ssid": "Nine"}])
+        self.assertNotIn("anneanne1", body.decode())         # the page never gets a password back
+        self.assertEqual(post({"add": "Kafe", "pass": ""})[0], 200)   # an open network
+        self.assertEqual(post({"cancel": "Kafe"})[0], 200)
+        with self.store.lock:
+            state = self.store.load()
+            reply = WF.status(state, report)
+            self.store.save(state)
+        self.assertEqual(reply, {"wifi": [{"seq": 1, "add": "Nine", "pass": "anneanne1"}]})
+        applied = {"wifi": {"nets": [{"ssid": "Nine"}, {"ssid": "Ev"}, {"ssid": "Okul", "fixed": True}], "on": "Ev", "seq": 1}}
+        with self.store.lock:
+            state = self.store.load()
+            self.assertEqual(WF.status(state, applied), {})
+            self.store.save(state)
+        self.assertNotIn("anneanne1", json.dumps(self.store.load()))   # gone from this Mac once the toy has it
+        d = get()
+        self.assertEqual(([n["untested"] for n in d["nets"]], d["pending"]), ([True, False, False], []))
+        for i in range(3):                                   # five saved at most: Nine, Ev and three more
+            self.assertEqual(post({"add": f"Ag{i}", "pass": "12345678"})[0], 200)
+        self.assertEqual(post({"add": "Fazla", "pass": "12345678"})[0], 400)
+        self.assertEqual(post({"del": "Nine"})[0], 200)       # forgetting one makes room
+        self.assertEqual(post({"add": "Fazla", "pass": "12345678"})[0], 200)
+        self.assertEqual([p["op"] for p in get()["pending"]], ["add", "add", "add", "del", "add"])
+        with self.store.lock:                                # a toy that had rebooted reports 0: all of it again
+            state = self.store.load()
+            self.assertEqual([o["seq"] for o in WF.status(state, {**applied, "wifi": {**applied["wifi"], "seq": 0}})["wifi"]],
+                             [3, 4, 5, 6, 7])
+            WF.status(state, {"wifi": {"nets": [{"ssid": "Nine"}], "on": "Nine", "seq": 7}})
+            self.assertEqual(state["wifi"]["untested"], [])  # she is on it: it works
+            state["wifi"]["ops"] = [{"add": "Eski", "pass": "12345678", "seq": 8, "at": int(time.time()) - WF.OP_TTL_S}]
+            self.assertEqual(WF.status(state, {"wifi": {"nets": [], "on": "", "seq": 7}}), {})   # a week unseen: dropped
+            self.assertEqual(WF.status(state, {"photo": 0}), {})   # an older toy: nothing
+            for bad in ({"wifi": {"nets": "x", "seq": 0}}, {"wifi": {"nets": [], "seq": -1}}, {"wifi": {"nets": [1], "seq": 0}}):
+                self.assertRaises(ValueError, WF.status, state, bad)
 
     def test_the_parents_own_routines(self):
         ck = self.paired()

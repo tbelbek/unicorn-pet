@@ -47,7 +47,9 @@ static QueueHandle_t results;
 static TaskHandle_t task;
 static Snap snap;
 static WifiNet nets[WIFI_KNOWN_MAX];
-static int nets_n;
+static int nets_n, nets_saved;             // nets_saved: the first ones, the parents' (the rest built in)
+static uint32_t wifi_seq;                  // the family page's last WiFi change applied here (RAM: resent after a boot)
+static QueueHandle_t wifi_ops;             // its changes on their way to the main task (passwords: wiped there)
 static Job answer_job, tv_job;
 static volatile int want = LINK_OFF;
 static volatile bool held, joining;
@@ -294,6 +296,17 @@ static String status_json(const Snap& sn, const Settings& st, u32 rev) {
     if (sn.photo_have) doc["photo_hearts"] = sn.photo_hearts;   // the listener tells the parents' phones
     if (sn.love >= 0) doc["love"] = sn.love;   // the listener sends new presses to the parents' Telegram
     doc["battery"] = sn.battery; doc["plugged"] = sn.plugged; doc["fw"] = sn.fw; doc["update"] = sn.update;
+    JsonObject wf = doc["wifi"].to<JsonObject>();   // the networks she knows (names only) for the family page
+    JsonArray wn = wf["nets"].to<JsonArray>();
+    xSemaphoreTake(mx, portMAX_DELAY);
+    for (int i = 0; i < nets_n; i++) {
+        JsonObject e = wn.add<JsonObject>();
+        e["ssid"] = nets[i].ssid;
+        if (i >= nets_saved) e["fixed"] = true;
+    }
+    wf["seq"] = wifi_seq;
+    xSemaphoreGive(mx);
+    if (WiFi.status() == WL_CONNECTED) wf["on"] = WiFi.SSID();
     JsonObject day = doc["day"].to<JsonObject>();
     JsonArray ans = day["answers"].to<JsonArray>();
     bool today = sn.rday_now >= 0 && sn.r_day == sn.rday_now;
@@ -404,6 +417,22 @@ static void sync_now() {
         uint16_t cv = 0;
         store_custom(nullptr, &cv, nullptr);
         if (rv > 0 && rv <= 0xFFFF && rv != cv) fetch_custom(rv);
+        JsonArray ops = ok ? doc["wifi"].as<JsonArray>() : JsonArray();
+        for (JsonObject o : ops) {         // the family page's WiFi changes, in order; the main task applies them
+            WifiOp op = {};
+            const char* s = o["add"] | (const char*)nullptr;
+            op.del = !s;
+            if (!s) s = o["del"] | "";
+            const char* p = o["pass"] | "";
+            uint32_t seq = o["seq"] | 0u;
+            size_t sl = strlen(s), pl = strlen(p);
+            if (!seq || !sl || sl > 32 || pl > 64 || (pl && pl < 8)) continue;   // the listener checks too
+            memcpy(op.net.ssid, s, sl);
+            memcpy(op.net.pass, p, pl);
+            op.seq = seq;
+            if (xQueueSend(wifi_ops, &op, 0) != pdTRUE) break;   // full: the rest come with the next status
+            memset(&op, 0, sizeof op);
+        }
     }
 }
 
@@ -547,6 +576,7 @@ void net_begin() {
     mx = xSemaphoreCreateMutex();
     talk = xSemaphoreCreateMutex();
     results = xQueueCreate(6, sizeof(Result));
+    wifi_ops = xQueueCreate(6, sizeof(WifiOp));   // OPS_MAX (server/wifi.py)
     conf_ok = store_conf(&conf);
     uint32_t cap = 44 + 16000 * 2 * 8;     // 8 s of 16 kHz mono: every recording fits
     answer_job.wav = (uint8_t*)ps_malloc(cap);
@@ -609,7 +639,7 @@ void net_poll(Game& g, uint32_t now) {
         snap.photo_seen = g.photo && g.photo_seen ? g.photo_id : 0;
         if (love_live < 0) { love_live = g.s.love; snap.love = love_live; }   // at boot: settled, nothing to tell
         snap.valid = true;
-        if (!last_nets || now - last_nets >= 10000) { last_nets = now ? now : 1; nets_n = wifi_known(nets, WIFI_KNOWN_MAX); }
+        if (!last_nets || now - last_nets >= 10000) { last_nets = now ? now : 1; nets_n = wifi_known(nets, WIFI_KNOWN_MAX); nets_saved = wifi_saved_n(); }
         xSemaphoreGive(mx);
     }
     if (love_live >= 0 && g.s.love != love_live) { love_live = g.s.love; love_at = now ? now : 1; }
@@ -629,6 +659,18 @@ void net_poll(Game& g, uint32_t now) {
     if (held) g.home_result(true);         // connected to a known network: at home
     else if (g.home_req && !home_probe) { home_probe = 1; if (task) xTaskNotifyGive(task); }
     if (home_probe >= 2) { g.home_result(home_probe == 2); home_probe = 0; }
+    WifiOp op;
+    bool later = false;                    // one not applied now: the rest wait too (the listener resends them all)
+    while (xQueueReceive(wifi_ops, &op, 0) == pdTRUE) {
+        if (!later && wifi_remote(g, op)) {
+            xSemaphoreTake(mx, portMAX_DELAY);
+            if (op.seq > wifi_seq) wifi_seq = op.seq;
+            nets_n = wifi_known(nets, WIFI_KNOWN_MAX);   // the next status reports the new list
+            nets_saved = wifi_saved_n();
+            xSemaphoreGive(mx);
+        } else later = true;
+        memset(&op, 0, sizeof op);
+    }
     Result r;
     while (xQueueReceive(results, &r, 0) == pdTRUE) {
         if (r.kind == R_ANSWER) g.listen_result(r.answer);

@@ -43,6 +43,8 @@ static void show_list(Game& g) {           // saved ones first (they can be forg
     for (int i = 0; i < BUILT_IN_N; i++) g.wifi_list_add(BUILT_IN[i].ssid, true);
 }
 
+int wifi_saved_n() { return saved.n; }
+
 int wifi_known(WifiNet* out, int max) {
     int n = 0;
     for (int i = 0; i < saved.n && n < max; i++) out[n++] = saved.net[i];
@@ -339,14 +341,35 @@ static void finish(Game& g, int stage, const char* phone) {
     g.wifi_status(stage, want.ssid);
 }
 
-static void save_want(Game& g) {           // after it has worked: newest first, replacing its old entry
+static bool save_net(Game& g, const WifiNet& net) {   // newest first, replacing its old entry; false: full
     int at = saved.n;
-    for (int i = 0; i < saved.n; i++) if (!strcmp(saved.net[i].ssid, want.ssid)) at = i;
-    if (at == saved.n && saved.n < WIFI_SAVED_MAX) saved.n++;
+    for (int i = 0; i < saved.n; i++) if (!strcmp(saved.net[i].ssid, net.ssid)) at = i;
+    if (at == saved.n) {
+        if (saved.n >= WIFI_SAVED_MAX) return false;
+        saved.n++;
+    }
     for (int i = at; i > 0; i--) saved.net[i] = saved.net[i - 1];
-    saved.net[0] = want;
+    saved.net[0] = net;
     persist();
     show_list(g);
+    return true;
+}
+static void save_want(Game& g) { save_net(g, want); }   // after it has worked
+
+bool wifi_remote(Game& g, const WifiOp& op) {
+    if (phase != IDLE) return false;
+    if (WiFi.status() == WL_CONNECTED && WiFi.SSID() == op.net.ssid) return true;   // refused, but done with
+    if (!op.del) { save_net(g, op.net); return true; }
+    for (int i = 0; i < saved.n; i++) {
+        if (strcmp(saved.net[i].ssid, op.net.ssid)) continue;
+        for (int k = i; k + 1 < saved.n; k++) saved.net[k] = saved.net[k + 1];
+        saved.n--;
+        memset(&saved.net[saved.n], 0, sizeof saved.net[0]);
+        persist();
+        show_list(g);
+        break;
+    }
+    return true;
 }
 
 bool wifi_setup_busy() { return phase != IDLE; }
@@ -380,6 +403,7 @@ void wifi_setup_poll(Game& g, uint32_t now, uint32_t flags) {
         } else if (req == WREQ_FORGET && arg < saved.n) {
             for (int i = arg; i + 1 < saved.n; i++) saved.net[i] = saved.net[i + 1];
             saved.n--;
+            memset(&saved.net[saved.n], 0, sizeof saved.net[0]);   // its password must not stay in the blob
             persist();
             show_list(g);
         }

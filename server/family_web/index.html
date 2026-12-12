@@ -74,6 +74,18 @@
         <div class="range"><button>Kaydet</button><button type="button" id="cancelcustom" class="soft">Vazgeç</button></div>
       </form>
     </div>
+    <div class="card" id="wifi" hidden>
+      <h2>📶 Oyuncağın WiFi ağları</h2>
+      <p id="wifiseen" class="hint"></p>
+      <div id="wifinets"></div>
+      <form id="wifiform">
+        <input name="ssid" maxlength="32" placeholder="Ağ adı" autocomplete="off" autocapitalize="none" required>
+        <input name="pass" type="password" maxlength="64" placeholder="Şifre (açık ağda boş)" autocomplete="new-password">
+        <button>Ağ ekle</button>
+      </form>
+      <p class="hint">Oyuncak yeni ağı ancak o ağın olduğu yere gidince dener; şifreyi dikkatli yazın. Şu an bağlı
+        olduğu ağ buradan değiştirilemez.</p>
+    </div>
     <form id="setform">
       <div class="card">
         <h2>🦄 Oyuncak</h2>
