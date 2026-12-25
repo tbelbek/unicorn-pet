@@ -74,7 +74,7 @@ Sync — the toy is the owner of its state, the page is a remote control:
 ("HH:MM", any minute: the toy keeps the minute; its own screen steps by 10), `holiday` (bool), `holiday_ranges` ([["YYYY-MM-DD","YYYY-MM-DD"]]), `tv_test` (bool), `tv_test_since`
 ("YYYY-MM-DD", or ""; the page sets it to today when it turns test mode on; the toy keeps that date, however late
 the config reaches it, and ends test mode 7 days after it, at once if those are already over), `lang`
-(tr|en|…), `volume` (0 normal,1 low,2 off), `brightness` (1-255), `play_min`, `break_min`, `calm`, `shake` (bool), `kid_bday` (the child's birthday, `YYYY-MM-DD` or `""` for none: a party on the toy that day; the toy reports it back but never changes it).
+(tr|en|…), `volume` (0 normal,1 low,2 off), `brightness` (1-255), `play_min`, `break_min`, `calm`, `shake` (bool), `kid_bday` (the child's birthday, `YYYY-MM-DD` or `""` for none: a party on the toy that day; the toy reports it back but never changes it), `zone` (where the toy lives, for its clock: a name from `ZONES` in server/parent.py, `""` = automatic; the toy ignores it here and never reports it: it takes it from the `"zone"` that every `/v1/status` reply carries, absent = no change).
 Every change on either side bumps `rev`; the toy applies a newer page config when it connects and posts
 its full state after any connection, so a change made on the toy's own screen shows up on the page next time.
 On a conflict (both changed since the last sync) the toy's own change wins for that key (the person holding

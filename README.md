@@ -497,6 +497,9 @@ the toy with that same page; the password `yanlis123` shows the failure path.
   joins the first network it can, asks NTP (`pool.ntp.org`, `time.google.com`) for the time, and
   switches the radio off again. The main loop then writes the RTC, so the touch, IMU and PMU never
   share the I2C bus with another task, and the board stays awake while the task runs.
+- **Location from the parent or family page:** Konum (saat için) sets the clock's time zone from a list of
+  countries; it reaches the toy at its next sync and wins over everything below. Otomatik goes back to it.
+  The weather still follows the internet connection's town.
 - **Location:** `TIMEZONE` in `fw/src/config.h` is the toy's location. Leave it empty for
   automatic: then the toy asks [ip-api.com](https://ip-api.com) which time zone its internet
   connection is in. It asks only when no zone is known yet, and again once a week (to follow a

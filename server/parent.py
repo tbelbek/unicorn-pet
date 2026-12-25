@@ -26,11 +26,25 @@ CKEYS = [f"C{i + 1}" for i in range(routines.CUSTOM_SLOTS)]   # the parents' own
 TABLE_KEYS = [k for k in QKEYS if k == "HAPPY" or routines.QUESTIONS[k].get("star", True) or
               routines.QUESTIONS[k]["when"] not in ("suggest", "chat")]
 LANGS = ["tr", "en", "es", "fr", "de", "pt", "it", "ru", "sv", "id"]  # tools/i18n.py LANGS, the toy's order
+# Where the toy lives, for its clock: exactly the names fw/src/tz.h has summer-time rules for (test_listener checks).
+ZONES = {
+    "Europe/Stockholm": "İsveç", "Europe/Istanbul": "Türkiye", "Europe/Berlin": "Almanya", "Europe/Vienna": "Avusturya",
+    "Europe/Brussels": "Belçika", "Europe/Sofia": "Bulgaristan", "Europe/Prague": "Çekya", "Europe/Copenhagen": "Danimarka",
+    "Europe/Tallinn": "Estonya", "Europe/Helsinki": "Finlandiya", "Europe/Paris": "Fransa", "Europe/Amsterdam": "Hollanda",
+    "Europe/London": "İngiltere", "Europe/Dublin": "İrlanda", "Europe/Madrid": "İspanya", "Europe/Zurich": "İsviçre",
+    "Europe/Rome": "İtalya", "Atlantic/Reykjavik": "İzlanda", "Europe/Riga": "Letonya", "Europe/Vilnius": "Litvanya",
+    "Europe/Budapest": "Macaristan", "Europe/Oslo": "Norveç", "Europe/Warsaw": "Polonya", "Europe/Lisbon": "Portekiz",
+    "Europe/Bucharest": "Romanya", "Europe/Moscow": "Rusya (Moskova)", "Europe/Belgrade": "Sırbistan",
+    "Europe/Kyiv": "Ukrayna", "Europe/Athens": "Yunanistan", "America/New_York": "ABD (New York)",
+    "America/Chicago": "ABD (Chicago)", "America/Denver": "ABD (Denver)", "America/Los_Angeles": "ABD (Los Angeles)",
+    "UTC": "UTC",
+}
 DEFAULTS = {  # the toy's own defaults (core/unicorn.h); its first report replaces whatever differs
     "routines": True, "questions": {k: True for k in QKEYS}, "wake_weekday": "07:00", "wake_weekend": "08:00",
     "bedtime": "19:30", "holiday": False, "holiday_ranges": [], "tv_test": False, "tv_test_since": "",
     "lang": "tr", "volume": 0, "brightness": 180, "play_min": 10, "break_min": 30, "calm": False, "shake": True,
     "kid_bday": "",  # the child's birthday (YYYY-MM-DD): a party on the toy that day; kept here only, never in the repo
+    "zone": "",  # a ZONES name for the toy's clock, "" = automatic (from its internet connection); page only
 }
 TV_TEST_DAYS = 7
 REV_MAX = 2**32 - 1  # the toy keeps rev as a uint32 (and refuses a config with a bigger one)
@@ -65,6 +79,8 @@ def _valid(k, v):
             return False
     if k in ("tv_test_since", "kid_bday"):
         return v == "" or _is_date(v)
+    if k == "zone":
+        return isinstance(v, str) and (v == "" or v in ZONES)
     if k == "lang":
         return v in LANGS
     ranges = {"volume": (0, 2), "brightness": (1, 255), "play_min": (1, 240), "break_min": (1, 240)}
@@ -173,6 +189,8 @@ class Store:
     def load(self):
         try:
             s = {**new_state(), **json.loads(self.path.read_text())}
+            for k in ("settings", "toy_settings"):   # a file from before the setting; the toy never reports it
+                s[k].setdefault("zone", "")
             if type(s["rev"]) is not int or not 0 <= s["rev"] <= REV_MAX:  # (an older server took any rev)
                 last = s["toy"].get("rev")
                 s["rev"] = ((last if type(last) is int and 0 <= last <= REV_MAX else 0) + 1) & REV_MAX
@@ -464,6 +482,8 @@ def tab_oyuncak(state, pair=None):
     lang = "".join(f'<option value="{E(k)}" {"selected" if k == s["lang"] else ""}>{E(k.upper())}</option>' for k in LANGS)
     vol = "".join(f'<option value="{i}" {"selected" if i == s["volume"] else ""}>{n}</option>'
                   for i, n in enumerate(["Normal", "Kısık", "Kapalı"]))
+    zone = "".join(f'<option value="{E(k)}" {"selected" if k == s["zone"] else ""}>{E(n)}</option>'
+                   for k, n in [("", "Otomatik (internetten)"), *ZONES.items()])
     bat = t.get("battery")
     info = [("Son görülme", _seen(state).replace("son görülme ", "")),
             ("Pil", "—" if bat in (None, -1) else f"%{bat}"),
@@ -473,6 +493,7 @@ def tab_oyuncak(state, pair=None):
             ("“Annemi babamı seviyorum”", f"{t['love']} kez" if type(t.get("love")) is int else "—")]
     return (f'''{_pending(state)}<form method="post" action="/settings"><input type="hidden" name="_tab" value="oyuncak">
 <div class="card"><label>Dil <select name="lang">{lang}</select></label>
+<label>Konum (saat için) <select name="zone">{zone}</select></label>
 <label>Ses <select name="volume">{vol}</select></label>
 <label>Parlaklık <input type="range" name="brightness" min="1" max="255" value="{E(str(s["brightness"]))}"></label>
 <label>Oyun süresi (dk) <input type="number" name="play_min" min="1" max="240" value="{E(str(s["play_min"]))}"></label>
@@ -498,6 +519,7 @@ def form_patch(form, state):
         except ValueError:
             raise ValueError("sayı bekleniyordu")
         return {"lang": f.get("lang", ""), **nums, "calm": on("calm"), "shake": on("shake"),
+                "zone": f.get("zone", ""),
                 "kid_bday": f.get("kid_bday", "")}  # empty clears it (sent as "", not left out)
     if tab == "tv":
         if f.get("tv_test") == "on":

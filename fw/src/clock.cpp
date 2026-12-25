@@ -62,8 +62,9 @@ static const char* fixed_rule() {
     return posix ? z : 0;
 }
 
-// The zone: config.h wins, then the one looked up over WiFi, then the fallback.
+// The zone: the parent page's choice wins, then config.h's, then the one looked up over WiFi, then the fallback.
 static void pick_zone() {
+    if (const char* p = tz::posix_for(nv->getString("pzone", "").c_str())) { use_zone(p); return; }
     if (const char* r = fixed_rule()) { use_zone(r); return; }
     String cached = nv->getString("zrule", "");
     if (cached.length()) { use_zone(cached.c_str()); return; }
@@ -82,7 +83,8 @@ void clock_begin(Preferences& prefs) {
     uint32_t build = build_local();
     bool fresh = prefs.getUInt("build", 0) != build, lost = rtc_lost();
     uint32_t now = rtc_now();
-    bool seed = lost || (fresh && (!now || to_local(now) < build));
+    bool seed = lost || (fresh && (!now || (!prefs.getBool("cal", false) &&
+                to_local(now) < build)));   // a trusted clock may be behind: the toy's zone can be west of the build's
     bool seeded = seed && rtc_set(to_utc(build));
     if (fresh && (!seed || seeded)) {      // a failed write is retried on the next boot of this build
         prefs.putUInt("build", build);
@@ -94,6 +96,14 @@ void clock_begin(Preferences& prefs) {
 }
 
 uint32_t clock_local(uint32_t utc) { return utc ? to_local(utc) : 0; }
+
+void clock_set_zone(const char* name) {
+    if (*name && !tz::posix_for(name)) return;               // a newer page's zone this build has no rule for
+    if (nv->getString("pzone", "") == name) return;          // it comes with every status: write only a change
+    if (*name) nv->putString("pzone", name); else nv->remove("pzone");
+    pick_zone();
+    Serial.printf("time zone from the page: %s\n", *name ? name : "automatic");
+}
 
 bool clock_trusted() { return trusted; }
 

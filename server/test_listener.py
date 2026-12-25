@@ -5,6 +5,7 @@ import json
 import math
 import os
 import random
+import re
 import socket
 import stat
 import struct
@@ -194,6 +195,27 @@ class Sync(unittest.TestCase):
         self.assertEqual(patch["kid_bday"], "", "an empty field clears it (sent, not left out)")
         self.assertTrue(P.page_change(s, patch))
         self.assertEqual(P.config_for(s, got["rev"])["settings"]["kid_bday"], "")
+
+    def test_zone_from_the_page(self):
+        rules = (Path(__file__).resolve().parent.parent / "fw/src/tz.h").read_text().split("ZONES[] = {")[1].split("};")[0]
+        self.assertEqual(set(re.findall(r'\{"([^"]+)",', rules)), set(P.ZONES), "the page offers what the toy knows")
+        with tempfile.TemporaryDirectory() as d:
+            store = P.Store(Path(d) / "state.json")
+            old = P.new_state()
+            del old["settings"]["zone"], old["toy_settings"]["zone"]
+            store.save(old)
+            s = store.load()               # a file from before the setting
+        self.assertEqual(s["settings"]["zone"], "")
+        for bad in ("Asia/Nowhere", None, 3, []):
+            with self.assertRaises(ValueError):
+                P.page_change(s, {"zone": bad})
+        self.assertTrue(P.page_change(s, {"zone": "Europe/Istanbul"}))
+        self.assertIn('value="Europe/Istanbul" selected', P.tab_oyuncak(s))
+        rev = P.config_for(s, 0)["rev"]
+        toy = {k: v for k, v in s["settings"].items() if k != "zone"}
+        for _ in range(2):                 # the toy never reports it: kept, and no endless new revs
+            P.toy_report(s, {"rev": rev, "settings": toy})
+            self.assertEqual((s["settings"]["zone"], s["rev"]), ("Europe/Istanbul", rev))
 
     def test_conflict_toy_wins_per_key(self):
         s = P.new_state()
@@ -458,6 +480,8 @@ class Server(unittest.TestCase):
                                                               "battery": 80, "plugged": True, "fw": 7}).encode(),
                             X_Token=self.token)
         self.assertEqual(st, 200)
+        st, res = self.call("/v1/status", b'{"rev": 0, "settings": {}}')
+        self.assertEqual((st, res["zone"]), (200, ""), "every reply says the zone")
         self.assertEqual(self.raw("POST", "/v1/status", b"{nope", X_Token=self.token)[0], 400)
         for shape in ({"day": {"answers": None}}, {"settings": []}, {"rev": 1, "day": {"answers": [None]}}):
             self.assertIn(self.raw("POST", "/v1/status", json.dumps(shape).encode(), X_Token=self.token)[0], (200, 400),
@@ -1014,6 +1038,8 @@ class FamilyPage(unittest.TestCase):
             self.assertEqual(self.req("POST", "/api/settings", bad, cookie=ck)[0], 400, bad)
         self.assertEqual(self.store.load()["rev"], rev + 1)        # none of them saved
         self.assertEqual(self.req("POST", "/api/settings", {"volume": 2}, cookie=ck, origin=False)[0], 403)
+        self.assertIn(["Europe/Istanbul", "Türkiye"], json.loads(self.req("GET", "/api/settings", cookie=ck)[2])["zones"])
+        self.assertEqual(self.req("POST", "/api/settings", {"zone": "Europe/Istanbul"}, cookie=ck)[0], 200)
         self.assertEqual(self.req("GET", "/api/settings")[0], 401)
 
     def test_the_toys_wifi_from_the_page(self):

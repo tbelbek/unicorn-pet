@@ -7,6 +7,7 @@
 #include <lwip/dns.h>
 #include <lwip/priv/tcpip_priv.h>
 #include "net.h"
+#include "clock.h"
 #include "http_reply.h"
 #include "audio.h"
 #include "store.h"
@@ -49,6 +50,8 @@ static Snap snap;
 static WifiNet nets[WIFI_KNOWN_MAX];
 static int nets_n, nets_saved;             // nets_saved: the first ones, the parents' (the rest built in)
 static uint32_t wifi_seq;                  // the family page's last WiFi change applied here (RAM: resent after a boot)
+static char zone_new[40];                  // the page's time zone on its way to the main task (under mx)
+static bool zone_come;
 static QueueHandle_t wifi_ops;             // its changes on their way to the main task (passwords: wiped there)
 static Job answer_job, tv_job;
 static volatile int want = LINK_OFF;
@@ -417,6 +420,13 @@ static void sync_now() {
         uint16_t cv = 0;
         store_custom(nullptr, &cv, nullptr);
         if (rv > 0 && rv <= 0xFFFF && rv != cv) fetch_custom(rv);
+        const char* z = ok ? doc["zone"] | (const char*)nullptr : nullptr;   // absent (an older listener): no change
+        if (z && strlen(z) < sizeof zone_new) {
+            xSemaphoreTake(mx, portMAX_DELAY);
+            strcpy(zone_new, z);
+            zone_come = true;
+            xSemaphoreGive(mx);
+        }
         JsonArray ops = ok ? doc["wifi"].as<JsonArray>() : JsonArray();
         for (JsonObject o : ops) {         // the family page's WiFi changes, in order; the main task applies them
             WifiOp op = {};
@@ -659,6 +669,13 @@ void net_poll(Game& g, uint32_t now) {
     if (held) g.home_result(true);         // connected to a known network: at home
     else if (g.home_req && !home_probe) { home_probe = 1; if (task) xTaskNotifyGive(task); }
     if (home_probe >= 2) { g.home_result(home_probe == 2); home_probe = 0; }
+    char zone[sizeof zone_new];
+    xSemaphoreTake(mx, portMAX_DELAY);
+    bool zone_got = zone_come;
+    zone_come = false;
+    strcpy(zone, zone_new);
+    xSemaphoreGive(mx);
+    if (zone_got) clock_set_zone(zone);
     WifiOp op;
     bool later = false;                    // one not applied now: the rest wait too (the listener resends them all)
     while (xQueueReceive(wifi_ops, &op, 0) == pdTRUE) {

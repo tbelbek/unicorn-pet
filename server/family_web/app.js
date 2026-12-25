@@ -200,7 +200,7 @@ $("sendphoto").addEventListener("click", async () => {
 
 // -- settings: the parent page's Oyuncak and Rutinler (its Günlük and TV stay at home)
 const el = (tag, props) => Object.assign(document.createElement(tag), props);
-const FIELDS = ["lang", "volume", "brightness", "play_min", "break_min", "kid_bday", "wake_weekday", "wake_weekend", "bedtime"];
+const FIELDS = ["lang", "zone", "volume", "brightness", "play_min", "break_min", "kid_bday", "wake_weekday", "wake_weekend", "bedtime"];
 const CHECKS = ["calm", "shake", "routines", "holiday"];
 function closeSettings() { $("settings").hidden = true; $("app").hidden = false; $("gear").hidden = false; }
 $("back").addEventListener("click", (e) => { e.preventDefault(); closeSettings(); });
@@ -209,6 +209,7 @@ $("gear").addEventListener("click", async () => {
   try { d = await call("GET", "/api/settings"); } catch (err) { return flash(err.message); }
   const f = $("setform").elements, s = d.settings;
   f.lang.replaceChildren(...d.langs.map((l) => new Option(l.toUpperCase(), l)));
+  f.zone.replaceChildren(new Option("Otomatik (internetten)", ""), ...d.zones.map(([z, name]) => new Option(name, z)));
   for (const k of FIELDS) f[k].value = s[k];
   for (const k of CHECKS) f[k].checked = s[k];
   $("questions").replaceChildren(...d.questions.map(([k, label]) => {

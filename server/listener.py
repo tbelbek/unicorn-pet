@@ -618,6 +618,7 @@ class Handler(BaseHTTPRequestHandler):
                         extra.update(family.photo_status(state, report))
                         extra.update(custom.status(state, report))
                         extra.update(wifi.status(state, report))
+                        extra["zone"] = state["settings"]["zone"]   # every time: the toy keeps it only when it differs
                         hearts = family.photo_hearts(state, report)
                         self.store.save(state)
                 except (ValueError, TypeError, AttributeError) as e:  # a payload of the wrong shape: 400, not a dropped line

@@ -37,7 +37,7 @@ PHOTO_W, PHOTO_H = 368, 448      # core/unicorn.h SCREEN_W x SCREEN_H
 PHOTO_BYTES = PHOTO_W * PHOTO_H * 2
 MAX_PIXELS = 2_000_000           # a JPEG claiming more is refused before ffmpeg allocates for it
 DEMUXERS = ("matroska", "ogg", "mov")
-SETTINGS = ("lang", "volume", "brightness", "play_min", "break_min", "calm", "shake", "kid_bday",   # not the TV test:
+SETTINGS = ("lang", "volume", "brightness", "play_min", "break_min", "calm", "shake", "kid_bday", "zone",   # not the TV test:
             "routines", "questions", "wake_weekday", "wake_weekend", "bedtime", "holiday", "holiday_ranges")  # home only
 T_NEW_WEB = "📱 Aile sayfasına yeni bir telefon eklendi: {label}. Siz değilseniz oyuncağın sayfasından çıkarın."
 
@@ -200,6 +200,7 @@ class Family:
             return h.send(200, {"settings": {k: st["settings"][k] for k in SETTINGS},
                                 "pending": st["toy"].get("rev") != st["rev"],
                                 "seen": seen_epoch(st["toy"].get("last_seen")), "langs": parent.LANGS,
+                                "zones": list(parent.ZONES.items()),
                                 "questions": [[k, parent._qlabel(k)] for k in parent.QKEYS], "hol_max": parent.HOL_MAX})
         if op == "settings":
             raw = h.body(8000)
