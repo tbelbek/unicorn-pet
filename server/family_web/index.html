@@ -97,6 +97,7 @@
         <label class="row">Oyun süresi (dk) <input type="number" name="play_min" min="1" max="240" inputmode="numeric"></label>
         <label class="row">Mola (dk) <input type="number" name="break_min" min="1" max="240" inputmode="numeric"></label>
         <label class="row">Çocuğun doğum günü <input type="date" name="kid_bday"></label>
+        <label class="row">Unicornun doğum günü <input type="date" name="her_bday"></label>
         <label class="row">Sakin mod <input type="checkbox" name="calm"></label>
         <label class="row">Sallama <input type="checkbox" name="shake"></label>
       </div>
@@ -106,6 +107,8 @@
         <label class="row">Hafta içi uyanma <input type="time" name="wake_weekday"></label>
         <label class="row">Hafta sonu uyanma <input type="time" name="wake_weekend"></label>
         <label class="row">Yatma saati <input type="time" name="bedtime"></label>
+        <label class="row">Yatma saati açık (gece uyur) <input type="checkbox" name="bedtime_on"></label>
+        <label class="row">Gece lambası <select name="lamp_min"></select></label>
         <h2>Sorular</h2>
         <div id="questions"></div>
       </div>
@@ -117,6 +120,15 @@
       </div>
       <button class="big">Kaydet</button>
     </form>
+    <div class="card">
+      <h2>⭐ Bu hafta</h2>
+      <div class="wide"><table id="week"></table></div>
+      <p class="hint">✓ evet · ✗ hayır · ? anlaşılmadı · — sessiz</p>
+    </div>
+    <div class="card">
+      <h2>🔋 Durum</h2>
+      <div id="status"></div>
+    </div>
   </section>
 
   <p id="flash" role="status"></p>

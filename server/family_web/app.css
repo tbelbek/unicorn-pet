@@ -35,6 +35,11 @@ h1 { position: relative; }
 .range { display: flex; gap: 8px; margin-bottom: 8px; }
 .range input { margin: 0; min-width: 0; flex: 1; }
 #settings .big { margin-bottom: 20px; }
+.wide { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: .8em; }
+th, td { padding: 5px 3px; border-bottom: 1px solid #fbe3ef; text-align: center; }
+th:first-child { text-align: left; font-weight: 400; }
+td small { display: block; color: #8a6b8f; }
 .soft { background: #ffe0ef; color: #3a2140; }
 .custom { padding: 8px 0; border-bottom: 1px solid #fbe3ef; }
 .custom p { margin: 0 0 6px; }

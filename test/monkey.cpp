@@ -54,18 +54,18 @@ struct Sim {
     int hear_kind;
     u32 page_rev;                          // the parent page's config revision
     // the routine: questions per day, the last one's wall minute
-    u32 q_day, q_last_min, questions, answers, samples, levels, break_max;
+    u32 q_day, q_last_min, questions, answers, break_max;
     u8 q_count[Q_COUNT];
     Custom tab[C_SLOTS]; bool has_tab;   // custom.bin on LittleFS
     // trackers for the rules
     int scene;
     u32 voice_dt, line_dt[V_COUNT];
     u64 scene_at, back_at, radio_at, cable_at, input_at, lit_at, leave_at, saved_at, rewound, sleep_free, voice_at, line_at[V_COUNT];
-    bool parent, lit, clock_back;
+    bool parent, lit, clock_back, ask_out;
     u32 age_max, hatched, care_max, who;   // who: her character + 1 once the egg is chosen
 };
 static Sim S;
-static struct { u32 questions, answers, levels, samples; } T;   // totals over all seeds
+static struct { u32 questions, answers; } T;   // totals over all seeds
 
 static const char* kinds[32];
 static int kind_n[32], nkinds;
@@ -127,7 +127,7 @@ static void check(u32 dt) {
     if (g.scene != S.scene) {
         if (trace) std::printf("  %llu scene %s -> %s  away_ms %u until %u utc %u wall %u cal %d\n", S.now,
                                S.scene >= 0 ? SCENES[S.scene] : "-", SCENES[g.scene], g.away_ms, g.s.away_until, g.utc_s, g.wall_s, g.cal_ok);
-        if (g.scene == SC_LEAVE || (g.scene == SC_AWAY && S.scene != SC_LEAVE && S.scene != SC_ASK)) {   // (back out after
+        if (g.scene == SC_LEAVE || (g.scene == SC_AWAY && S.scene != SC_LEAVE && !(S.scene == SC_ASK && S.ask_out))) {   // (back out after
             S.leave_at = S.now; S.rewound = 0; S.break_max = g.break_ms();                             //  a question: the same break)
         }
         if (g.scene <= SC_VOLLEY) visits[g.scene]++;
@@ -135,6 +135,7 @@ static void check(u32 dt) {
         if (g.s.r_day != S.q_day) { S.q_day = g.s.r_day; std::memset(S.q_count, 0, sizeof S.q_count); S.q_last_min = 0; }
         if (g.scene == SC_ASK) {               // her question: only when she may ask, never too often
             S.questions++;
+            S.ask_out = S.scene == SC_AWAY;    // (from her bed, a break can start as she asks: a new one)
             RULE(g.routines_on() && g.cal_ok && g.wall_s && !bedtime_now(g) && g.volume() != VOL_OFF,
                  "a question she should not ask now");
             u64 natural = S.scene == SC_EAT || S.scene == SC_FEED ? ACTION_MS : S.scene == SC_WASH ? WASH_MS
@@ -304,11 +305,6 @@ static void platform(u32 f) {
         int req = G.listen_req, kind = G.listen_kind;
         G.listen_req = LREQ_NONE;
         if (req == LREQ_CANCEL) S.hear_at = 0;
-        else if (kind == LK_LEVEL) {       // the TV test's level check: loud, quiet, sustained or not
-            S.levels++;
-            G.level_result(S.r.in(-90, 0), S.r.in(0, 100));
-            if (G.listen_req == LREQ_LISTEN && G.listen_kind == LK_TV) { G.listen_req = LREQ_NONE; S.samples++; }
-        } else if (kind == LK_TV) S.samples++;
         else if (S.r.pm(900)) { S.hear_kind = kind; S.hear_at = S.now + (u64)S.r.in(500, 9000); }   // else: never
     }
     if (S.hear_at && S.now >= S.hear_at) {
@@ -526,17 +522,18 @@ static void parent_visit() {               // a grown-up opens the settings, pok
 static void clock_jump() {
     S.action = "clock";
     int k = S.r.in(0, 9);
-    u32 day = S.wall / 86400 * 86400;
+    u32 day = S.wall / 86400 * 86400, was = S.wall;
     static const int AT[] = {-1, 7 * 60, 17 * 60, 20 * 60, 24 * 60};   // -1: her bedtime
     if (k < 4) {                           // just before a change of the day: evening, night, bedtime, morning
         int m = AT[S.r.in(0, 4)];
         if (m < 0) m = S.r.pm(500) ? G.clock_min(T_BED) : G.clock_min(T_WAKE);
         S.wall = day + (u32)m * 60 - (u32)S.r.in(1, 90);
     } else if (k < 6) S.wall += (u32)S.r.in(60, 30 * 3600);              // a jump ahead
-    else if (k < 7) { S.wall -= (u32)S.r.in(1, 7200); S.clock_back = true; }   // a correction backwards
+    else if (k < 7) S.wall -= (u32)S.r.in(1, 7200);                      // a correction backwards
     else if (k < 8) S.trusted = !S.trusted;                              // NTP sync, or a guess
     else if (k < 9) S.tz = S.tz == 3600 ? 7200 : 3600;                   // summer time
     else S.rtc = !S.rtc;
+    if (S.wall < was) S.clock_back = true;
     if (trace) std::printf("  clock %u rtc %d trusted %d\n", S.wall, S.rtc, S.trusted);
 }
 
@@ -572,7 +569,6 @@ static void page_sync() {
     }
     for (int i = 0; i < HOL_MAX; i++) { p.hol[i][0] = (u16)(S.wall / 86400 + S.r.in(-3, 3)); p.hol[i][1] = (u16)(p.hol[i][0] + S.r.in(-1, 5)); }
     if (S.r.pm(800)) S.page_rev++;
-    p.tv_day = (u16)(S.r.pm(500) ? 0 : S.wall / 86400 - (u32)S.r.in(-2, 10));
     SyncMark sent = G.sync_mark();
     G.apply_settings(S.page_rev, p, (u32)S.r.next());   // all 32 bits: K_KID_BDAY is bit 16
     if (S.r.pm(800)) G.settings_synced(sent);
@@ -610,7 +606,6 @@ static bool run_seed(u32 seed) {
     G.init(seed);
     G.fw_version = (u16)S.fw;
     G.has_routines = S.r.pm(700);          // routines_tr.bin on the card (or LittleFS), or not
-    if (S.r.pm(200)) G.s.opts |= OPT_TV_TEST;
     G.set_wall(S.rtc ? S.wall : 0, S.trusted, S.rtc ? S.wall - S.tz : 0);
     G.set_plugged(S.usb);
     G.set_battery(S.batt);
@@ -643,7 +638,7 @@ int main(int argc, char** argv) {
     for (u32 s = first; s <= last; s++) {
         if (!run_seed(s)) bad++;
         loops += S.loops;
-        T.questions += S.questions; T.answers += S.answers; T.levels += S.levels; T.samples += S.samples;
+        T.questions += S.questions; T.answers += S.answers;
         renders += S.renders;
         days += S.now / 86400000;
     }
@@ -654,8 +649,8 @@ int main(int argc, char** argv) {
     for (int sc = 0; sc <= SC_VOLLEY; sc++) std::printf(" %s %llu", SCENES[sc], visits[sc]);
     std::printf("\n");
     for (int k = 0; k < nkinds; k++) std::printf("  %4d x %s\n", kind_n[k], kinds[k]);
-    std::printf("  routine: %u questions, %u answers, %u level checks, %u TV samples\n", T.questions, T.answers, T.levels, T.samples);
-    if (first != last && (!T.questions || !T.answers || !T.levels)) { std::printf("  the routine was never exercised\n"); bad++; }
+    std::printf("  routine: %u questions, %u answers\n", T.questions, T.answers);
+    if (first != last && (!T.questions || !T.answers)) { std::printf("  the routine was never exercised\n"); bad++; }
     std::printf("monkey: %u seeds, %llu days played, %llu loops, %llu frames rendered, %d failed\n", last - first + 1, days,
                 loops, renders, bad);
     std::free(fb);

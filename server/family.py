@@ -21,7 +21,7 @@ import secrets
 import subprocess
 import threading
 import time
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import parent
@@ -37,8 +37,10 @@ PHOTO_W, PHOTO_H = 368, 448      # core/unicorn.h SCREEN_W x SCREEN_H
 PHOTO_BYTES = PHOTO_W * PHOTO_H * 2
 MAX_PIXELS = 2_000_000           # a JPEG claiming more is refused before ffmpeg allocates for it
 DEMUXERS = ("matroska", "ogg", "mov")
-SETTINGS = ("lang", "volume", "brightness", "play_min", "break_min", "calm", "shake", "kid_bday", "zone",   # not the TV test:
-            "routines", "questions", "wake_weekday", "wake_weekend", "bedtime", "holiday", "holiday_ranges")  # home only
+SETTINGS = ("lang", "volume", "brightness", "play_min", "break_min", "calm", "shake", "kid_bday", "zone",
+            "routines", "questions", "wake_weekday", "wake_weekend", "bedtime", "holiday", "holiday_ranges",
+            *parent.TOY_FIRST)
+MARK = {"yes": "✓", "tap_yes": "✓", "said": "✓", "no": "✗", "tap_no": "✗", "unclear": "?", "silent": "—"}
 T_NEW_WEB = "📱 Aile sayfasına yeni bir telefon eklendi: {label}. Siz değilseniz oyuncağın sayfasından çıkarın."
 
 
@@ -55,6 +57,18 @@ def seen_epoch(iso):
         return int(datetime.fromisoformat(iso).timestamp())
     except (TypeError, ValueError):
         return None
+
+
+def week(state, today=None):
+    """Her last 7 days for the page: a mark and a time per question, never words or sounds (those stay at home)."""
+    out = []
+    for i in range(7):
+        d = ((today or date.today()) - timedelta(days=i)).isoformat()
+        day = state["days"].get(d) or {}
+        out.append({"date": d, "stars": day.get("stars"),
+                    "answers": {a["q"]: [MARK.get(a["a"], "?"), a["t"]] for a in day.get("answers", [])
+                                if a["q"] in parent.TABLE_KEYS}})
+    return {"days": out, "rows": [[k, parent._qlabel(k)] for k in parent.TABLE_KEYS]}
 
 
 def to_photo(jpeg, timeout=20):
@@ -197,11 +211,13 @@ class Family:
         if op == "settings" and h.command == "GET":
             with self.store.lock:
                 st = self.store.load()
-            return h.send(200, {"settings": {k: st["settings"][k] for k in SETTINGS},
+            return h.send(200, {"settings": {k: st["settings"][k] for k in SETTINGS if k in st["settings"]},
                                 "pending": st["toy"].get("rev") != st["rev"],
                                 "seen": seen_epoch(st["toy"].get("last_seen")), "langs": parent.LANGS,
-                                "zones": list(parent.ZONES.items()),
-                                "questions": [[k, parent._qlabel(k)] for k in parent.QKEYS], "hol_max": parent.HOL_MAX})
+                                "zones": list(parent.ZONES.items()), "lamp": list(parent.LAMP.items()),
+                                "questions": [[k, parent._qlabel(k)] for k in parent.QKEYS], "hol_max": parent.HOL_MAX,
+                                "week": week(st),
+                                "toy": {k: st["toy"].get(k) for k in ("battery", "plugged", "fw", "love")}})
         if op == "settings":
             raw = h.body(8000)
             if raw is None:

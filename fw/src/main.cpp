@@ -656,7 +656,7 @@ void setup() {
     clock_begin(prefs);
     wifi_setup_begin(game);                   // saved networks, shown in the settings
     ota_begin(game);                          // the running version (settings > SAAT > GÜNCELLEME)
-    net_begin();                              // the home listener: answers, journal, TV samples, settings sync
+    net_begin();                              // the home listener: answers, journal, settings sync
     { uint32_t utc = rtc_now();             // one read: local and UTC agree
       game.set_wall(clock_local(utc), clock_trusted(), utc); }   // before the save, so time spent off counts
     load_game();
@@ -666,8 +666,8 @@ void setup() {
 
 // ---- bench console (USB serial) ------------------------------------------------------------
 // Lines in, one reply each: how the board is tested on the desk without looking at it.
-//   info | i2c | tap X Y | sel | shake | shot (the framebuffer, base64 RGB565) | mic KIND (0 yes/no, 1 open,
-//   2 level, 3 five raw seconds: the recording back as base64 WAV) | play SFX [LINE [CLIP]] | utc SECONDS_SINCE_2000 |
+//   info | i2c | tap X Y | sel | shake | shot (the framebuffer, base64 RGB565) | mic KIND (0 yes/no, 1 open:
+//   the recording back as base64 WAV) | play SFX [LINE [CLIP]] | utc SECONDS_SINCE_2000 |
 //   boot MS (BOOT held that long; "boot 80" is a tap) | awake 0/1 (no screen timeout while testing) |
 //   ask Q (her routine question Q now, as if due) | gain 0-7 | slot 0/1 | wipe (a new egg, restarts) |
 //   naptest S (S seconds as if on the battery: USB drops until it ends) | naps (what the naps did: slept %, wake
@@ -753,7 +753,7 @@ static void diag_poll() {
             b64_dump((const uint8_t*)fb, up::SCREEN_W * up::SCREEN_H * 2);
             Serial.println("END");
             dump_end();
-        } else if (sscanf(cmd, "mic %d", &a) == 1 && a >= up::LK_YESNO && a <= up::LK_TV) {
+        } else if (sscanf(cmd, "mic %d", &a) == 1 && a >= up::LK_YESNO && a <= up::LK_OPEN) {
             diag_mic = a;
             audio_mic(true);
             audio_listen(a);
@@ -897,7 +897,7 @@ static void diag_poll() {
     }
 }
 
-// Her daily routine and TV test mode: the core asks (F_LISTEN), the audio task records, net.cpp asks the listener.
+// Her daily routine: the core asks (F_LISTEN), the audio task records, net.cpp asks the listener.
 static void listening(uint32_t f) {
     static bool packs_known;
     if (!packs_known) {                       // the packs finish loading a moment after boot
@@ -926,14 +926,11 @@ static void listening(uint32_t f) {
         if (!audio_listening()) audio_mic(false);   // off again between moments (not with another capture waiting)
         if (diag_mic == h.kind) {             // a bench recording: to the serial port, not the game
             diag_mic = -1;
-            Serial.printf("HEARD kind=%d speech=%d db=%d loud=%d%% len=%lu\n", h.kind, h.speech, h.db,
-                          h.loud_pct, (unsigned long)h.len);
+            Serial.printf("HEARD kind=%d speech=%d len=%lu\n", h.kind, h.speech, (unsigned long)h.len);
             if (h.wav && h.len) { dump_begin(); Serial.println("WAV"); b64_dump(h.wav, h.len); Serial.println("END"); dump_end(); }
             return;
         }
-        if (h.kind == up::LK_LEVEL) game.level_result(h.db, h.loud_pct);
-        else if (h.kind == up::LK_TV) net_tv_sample(h.wav, h.len);
-        else if (!h.speech) game.listen_result(up::ANS_SILENT);   // nothing said: nothing to send
+        if (!h.speech) game.listen_result(up::ANS_SILENT);   // nothing said: nothing to send
         else net_answer(game.listen_q, h.kind, h.wav, h.len);
     }
 }

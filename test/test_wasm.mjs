@@ -286,7 +286,7 @@ test("firmware update: check, the battery rule, install, restart keeping the sav
 
 // local seconds since 2000 (what the board's RTC gives the core)
 const at = (y, mo, d, h, mi) => (Date.UTC(y, mo - 1, d, h, mi) - Date.UTC(2000, 0, 1)) / 1000;
-const F_LISTEN = 128, ANS = { YES: 1, NO: 2, TAP_YES: 6, NO_LISTENER: 8 }, LK = { YESNO: 0, LEVEL: 2, TV: 3 };
+const F_LISTEN = 128, ANS = { YES: 1, NO: 2, TAP_YES: 6, NO_LISTENER: 8 };
 const ASK = 22;
 
 test("daily routine: she asks, nobody can understand her, the child taps the tick, a star", () => {
@@ -297,7 +297,7 @@ test("daily routine: she asks, nobody can understand her, the child taps the tic
   const f = w.up_tick(100);
   assert.equal(w.up_scene(), ASK, "her question");
   assert.ok(f & F_LISTEN, "the platform is asked to listen");
-  assert.equal(w.up_listen_req(), 1); assert.equal(w.up_listen_kind(), LK.YESNO);
+  assert.equal(w.up_listen_req(), 1); assert.equal(w.up_listen_kind(), 0);
   const key = new TextDecoder().decode(new Uint8Array(w.memory.buffer, w.up_q_key(w.up_listen_q()), 6));
   assert.equal(key, "DINNER");
   w.up_take_sfx(); assert.ok(w.up_taken_clip() >= 0, "a clip from routines_tr.bin");
@@ -328,25 +328,6 @@ test("settings sync: a page config applies, the toy's own change wins its key", 
   w.up_sync_mark(); w.up_input(IN.TOUCH, 184, 56 + 24);   // a sync goes out; the volume changes again meanwhile
   w.up_settings_synced(); assert.ok(w.up_cfg_dirty() & 1 << 9, "an edit made while it was out stays to be told");
   w.up_sync_mark(); w.up_settings_synced(); assert.equal(w.up_cfg_dirty(), 0);
-});
-
-test("TV test mode: a level check a minute, a sample only for lasting sound", () => {
-  hatch();
-  w.up_set_wall(at(2026, 11, 3, 10, 0), 1, 0);
-  w.up_input(5, 0, 0);
-  const row = (slot) => 56 + slot * 48 + 24;
-  w.up_input(IN.TOUCH, 184, row(5)); w.up_input(IN.TOUCH, 184, row(5));   // second half: GÜNLÜK RUTİN
-  w.up_input(IN.TOUCH, 184, row(2));                  // TV TESTİ on
-  assert.ok(w.up_tv_day() > 0);
-  w.up_input(IN.TOUCH, 184, row(4)); w.up_input(IN.TOUCH, 184, row(6));   // GERİ, ÇIKIŞ
-  let levels = 0, samples = 0;
-  for (let i = 0; i < 6 * 600; i++) {                 // six minutes, the TV on
-    if (!(w.up_tick(100) & F_LISTEN)) continue;
-    const kind = w.up_listen_kind(); w.up_listen_take();
-    if (kind === LK.LEVEL) { levels++; w.up_level_result(-30, 90); } else if (kind === LK.TV) samples++;
-  }
-  assert.ok(levels >= 5 && levels <= 7, `a check a minute (${levels})`);
-  assert.equal(samples, 1, "one sample: the same sound going on is not sampled again");
 });
 
 console.log(`\n${passed} wasm tests passed`);

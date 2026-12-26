@@ -18,13 +18,11 @@ fetch() {  # url file sha256
 }
 fetch "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/$model" "$model" \
   1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b
-fetch https://storage.googleapis.com/mediapipe-models/audio_classifier/yamnet/float32/1/yamnet.tflite yamnet.tflite \
-  4d8b4a53282dc83ef04e3e7dbc4fbc98082e34e44ed798e16c3a0cdd4c584faf
 
-# numpy + LiteRT for the TV guess, cryptography for the family page's notifications (push.py), in a venv of its own so launchd starts without the network
+# cryptography for the family page's notifications (push.py), in a venv of its own so launchd starts without the network
 if [ ! -x "$data/venv/bin/python" ] && command -v uv >/dev/null; then
   uv venv --quiet --python 3.13 "$data/venv"
-  uv pip install --quiet --python "$data/venv/bin/python" numpy ai-edge-litert cryptography
+  uv pip install --quiet --python "$data/venv/bin/python" cryptography
 fi
 
 python3 "$here/listener.py" --setup   # token + defaults into ~/.config/unicorn-pet/personal.json, mode 600

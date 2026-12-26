@@ -17,14 +17,13 @@ void audio_sleep();          // main task: the codec suspended and I2S stopped w
 
 // Listening (up::LK_*): after whatever is playing, the task records from the codec's ADC, 16 kHz mono.
 //   LK_YESNO / LK_OPEN: from the first speech until 1.2 s of silence, at most 7.5 s (nothing in 8 s: silent)
-//   LK_LEVEL: about 1 s, only the level is kept     LK_TV: 5 s
 void audio_mic(bool on);     // main task only (I2C): the codec's microphone path powered up or down
 void audio_listen(int kind);
 void audio_listen_cancel();  // the request waiting and the capture under way
 void audio_routine_stop();    // her routine clip: the queued one is dropped, a playing one stops
 bool audio_listening();       // a request waits or a capture runs (the microphone stays powered)
 bool audio_listen_started();  // once per recording: the child can speak now (core: listen_started)
-struct Heard { int kind; bool speech; int db, loud_pct; const uint8_t* wav; uint32_t len; };
+struct Heard { int kind; bool speech; const uint8_t* wav; uint32_t len; };
 bool audio_heard(Heard* out); // a finished recording; wav (a whole WAV file) stays valid until the next audio_listen
 extern int audio_mic_slot;   // bench: 0 left, 1 right
 void audio_codec_check();  // bench: "CODEC awake=.. diff: REG:boot>now ..."

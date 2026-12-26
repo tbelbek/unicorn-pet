@@ -139,8 +139,8 @@ enum Particle { P_NONE, P_HEART, P_SPARKLE, P_BUBBLE, P_CRUMB, P_STAR, P_CONFETT
 enum Volume { VOL_NORMAL, VOL_LOW, VOL_OFF };
 enum Opt { OPT_CALM = 1, OPT_NO_SHAKE = 2,        // calm: no bobbing/hops, fewer particles
            OPT_NO_BEDTIME = 4,                    // the parent switched the bedtime off
-           OPT_NO_ROUTINES = 8, OPT_HOLIDAY = 16,  // the daily questions off; holiday mode (no school)
-           OPT_TV_TEST = 32 };                    // TV test mode: 5 s samples for the listener, nothing shown
+           OPT_NO_ROUTINES = 8, OPT_HOLIDAY = 16 };  // the daily questions off; holiday mode (no school)
+                                                  // (32 was the TV test, removed: load() clears it)
 // Bedtime: an hour of drowsy swaying, then she falls asleep (standing, if still up); asleep in the
 // night window she cannot be woken until the wake-up time. Needs a trusted calendar.
 enum Bedtime { BED_NONE, BED_DROWSY, BED_SLEEP };
@@ -165,8 +165,8 @@ enum Weather { W_NONE, W_CLEAR, W_CLOUDS, W_RAIN, W_SNOW, W_COUNT };
 enum { WX_CARD_MS = 8000 };              // the morning's weather card, the first time she is seen before noon
 enum { WEATHER_MS = 12 * 3600000,       // a reading counts until the next one is due
        COLD_C = 5 };                       // at or below this outside: the woolly hat
-// the daily routine page: questions on/off, holiday mode, TV test mode, the week's stars
-enum RoutineRow { RT_ON, RT_HOLIDAY, RT_TV, RT_HABITS, RT_LOVE, RT_BACK, RT_ROWS };   // RT_LOVE: the count, to read
+// the daily routine page: questions on/off, holiday mode, the week's stars
+enum RoutineRow { RT_ON, RT_HOLIDAY, RT_HABITS, RT_LOVE, RT_BACK, RT_ROWS };   // RT_LOVE: the count, to read
 // Settings pages, and the WiFi setup flow (the toy shows a QR code for a temporary network of its
 // own; the parent picks the home network and types its password on the phone).
 enum SetPage { PG_MAIN, PG_CLOCK, PG_BED, PG_HUB, PG_WIFI, PG_WSTART, PG_WSESSION, PG_WHELP, PG_WLIST, PG_WFORGET,
@@ -286,15 +286,15 @@ struct Save {
     u8 lang;                  //     screen language (Lang, 0 = Turkish: older saves stay Turkish)
     u8 wake_we10;             // v8 (was v7's spare): wake-up time at weekends and on holidays
     u16 r_day;                //     local day the routine fields below are about (0 = none yet)
-    u16 old_r_asked, old_r_done;   // v8-v9's 16-bit masks: read once by load() into r_asked, r_done, q_off
-    u16 old_q_off;            //     below, then zero
+    u16 old_r_asked, old_r_done;   // v8-v9's 16-bit masks: read once by load() into r_asked, r_done and q_off
+    u16 cfg_dirty_hi;         //     below, then zero; v10 on: cfg_dirty's keys from 16 on (v8-v9: the old q_off)
     u16 week[7];              //     yes answers (stars) per day: week[day % 7], cleared as days go by
     u16 cfg_dirty;            //     settings changed on the toy since the last sync (bit per SetKey)
     u32 cfg_rev;              //     the parent page's config revision the settings are based on
     u16 hol[4][2];            //     holiday ranges from the parent page: local days, first..last
     u16 r_ans[12];            //     today's answers: Answer << 11 | minute of the day (0 = none); [11] is
                               //     Q_HAPPY's (as in v8): Game::ans() maps a question to its slot
-    u16 tv_day;               //     local day TV test mode was switched on (it ends after TV_DAYS)
+    u16 old_tv_day;           //     free (the removed TV test's day): load() clears it
     u16 min_ones;             //     the minutes past bed10, wake10, wake_we10 (4 bits each, 0..9): a page's 19:35
     u16 r_ans_bath;           // v9: today's answer to Q_BATH (the bits of r_asked, r_done, q_off from Q_BATH on
     u16 bath_days[2];         //     moved up one); the local days of the last two bath questions, newest first
@@ -342,9 +342,7 @@ inline int q_activity(int q) {             // the suggestion questions, in Activ
 // The core asks (F_LISTEN, listen_req) and the platform listens, then reports with listen_result(). Answers
 // as stored in Save::r_ans (3 bits); ANS_NO_LISTENER means "nobody to ask": the big tick and cross buttons.
 enum ListenReq { LREQ_NONE, LREQ_LISTEN, LREQ_CANCEL };
-enum ListenKind { LK_YESNO, LK_OPEN,       // after her question: until 1.2 s of silence, at most 7.5 s
-                  LK_LEVEL,                // TV test: about 1 s of ambient level, measured on the toy only
-                  LK_TV };                 // TV test: a 5 s sample for the listener (/v1/tv-sample)
+enum ListenKind { LK_YESNO, LK_OPEN };   // after her question: until 1.2 s of silence, at most 7.5 s
 enum Answer { ANS_NONE, ANS_YES, ANS_NO, ANS_UNCLEAR, ANS_SILENT, ANS_SAID, ANS_TAP_YES, ANS_TAP_NO,
               ANS_NO_LISTENER };
 enum RStage { RS_ASK, RS_LISTEN, RS_BUTTONS, RS_REPLY };
@@ -355,12 +353,8 @@ enum {
     R_LISTEN_MS = 30000, R_BUTTONS_MS = 20000, R_REPLY_MS = 5000,   // so a question never wedges
     R_DARK_LINGER_MS = 5000,               // woke the screen for it: dark again this soon after
     R_CLIP_MAX_MS = 15000,                 // a routine clip is shorter than this (still playing, maybe)
-    // TV test mode: once a minute ~1 s of ambient level; two loud checks in a row (sustained, not a slam)
-    // make a 5 s sample. At most TV_PER_HOUR an hour, none for TV_SAME_MIN while the same sound goes on.
-    TV_CHECK_MS = 60000, TV_LEVEL_DB = -42, TV_SUSTAIN_PCT = 60, TV_PER_HOUR = 6, TV_SAME_MIN = 10,
-    TV_CHANGE_DB = 8, TV_DAYS = 7,
 };
-// Radio policy the platform follows (Game::link): off by default; up for a question, a TV sample or a
+// Radio policy the platform follows (Game::link): off by default; up for a question or a
 // pending upload; kept up while on USB power.
 enum Link { LINK_OFF, LINK_NOW, LINK_STAY };
 // On battery the link comes up for one sync (a parents' voice message, the page's settings) each time the screen
@@ -370,25 +364,26 @@ enum { POLL_TRY_MS = 20000, POLL_AWAY_MS = 5 * 60000, POLL_BACKOFF_MAX = 3 };
 
 // Settings the parent page can change too (server/API.md): one plain array the platform serialises.
 // v[]: routines 0/1, questions (bit per Question: 1 = asked), wakes and bedtime in minutes of the day,
-// holiday 0/1, holiday range count (ranges in hol[]), tv test 0/1, lang (Lang), volume (Volume), brightness
+// holiday 0/1, holiday range count (ranges in hol[]), a free slot, lang (Lang), volume (Volume), brightness
 // 1..255, play and break minutes, calm 0/1, shake 0/1.
 enum SetKey { K_ROUTINES, K_QUESTIONS, K_WAKE_WEEKDAY, K_WAKE_WEEKEND, K_BEDTIME, K_HOLIDAY, K_HOLIDAY_RANGES,
-              K_TV_TEST, K_LANG, K_VOLUME, K_BRIGHTNESS, K_PLAY_MIN, K_BREAK_MIN, K_CALM, K_SHAKE,
+              K_FREE7,                  // was the TV test; the numbers stay (cfg_dirty is stored)
+              K_LANG, K_VOLUME, K_BRIGHTNESS, K_PLAY_MIN, K_BREAK_MIN, K_CALM, K_SHAKE,
               K_QUESTIONS2,             // the questions from bit 16 on (K_QUESTIONS holds bits 0-15)
               K_KID_BDAY,               // the child's birthday, kid_date() packed (0 = none): set on the page only
+              K_BED_ON, K_LAMP,         // bedtime 0/1; the night light's minutes (0 off, 10, 20, 30)
+              K_HATCH_DAY,              // her own birthday, Save::hatch_day (0 = still an egg, or not known)
               K_COUNT };
-// Keys from 16 on never change on the toy: Save::cfg_dirty and SyncMark::dirty are 16 bits (cfg_dirty is stored).
-static_assert(K_KID_BDAY >= 16 && K_COUNT <= 32, "page-only keys from 16 on; the present masks are 32 bits");
+static_assert(K_COUNT <= 32, "the present and dirty masks are 32 bits (stored in two halves: Game::cfg_dirty)");
 // (years since 2000) << 9 | month << 5 | day; 0 when not a real day (29 February only in a leap year)
 u16 kid_date(int year, int month, int day);
-// tv_day: the local day TV test mode was switched on (the page's tv_test_since, 0 = today), taken with K_TV_TEST.
-struct Settings { u16 v[K_COUNT]; u16 hol[HOL_MAX][2]; u16 tv_day; };
+struct Settings { u16 v[K_COUNT]; u16 hol[HOL_MAX][2]; };
 // What a sync carried: the keys changed on the toy (dirty) and each key's edit count then, so its acknowledgement
 // clears only those edits (one made while the request was out stays dirty for the next sync).
-struct SyncMark { u16 dirty; u8 gen[K_COUNT]; };
+struct SyncMark { u32 dirty; u8 gen[K_COUNT]; };
 // The page's config over mine: the keys it sends (present, bit per SetKey) win, except those changed on the
 // toy since the last sync (dirty), which keep the toy's value. Values out of range keep mine too.
-Settings merge_settings(const Settings& mine, u16 dirty, const Settings& page, u32 present);
+Settings merge_settings(const Settings& mine, u32 dirty, const Settings& page, u32 present);
 
 // Local calendar from the wall clock (local seconds since 2000-01-01 00:00, 0 = unknown).
 struct Cal { u16 day; u16 minute; u16 year; u8 month, mday, wday, known; };   // wday: 0 = Monday
@@ -518,10 +513,6 @@ struct Game {
     u8 r_act;                             // the activity a yes to a suggestion starts once her reply is said
     u16 bag[3 * Q_COUNT + 4];             // shuffle bags of variants: used bits per list
     u8 bag_last[3 * Q_COUNT + 4];         // and the variant said last + 1 (not first in a new round)
-    // TV test mode (RAM)
-    u32 tv_check_at, tv_samples[TV_PER_HOUR];   // last level check; when the last samples were sent
-    i8 tv_db, tv_sample_db;               // last level; the level when the last sample was taken
-    u8 tv_loud, tv_quiet_since;           // loud checks in a row; a quiet check since the last sample
     u8 cfg_gen[K_COUNT];                  // edits per settings key (RAM, wraps): see SyncMark
     Part part[NPART];
     Target tgt[GAME_TARGETS];
@@ -633,11 +624,10 @@ struct Game {
     void set_stat(int i, int v);                 // debug / tests
     int set_rows() const;                        // rows of the settings list on screen (0: a button page)
 
-    // daily routine, platform -> core: listening began; the answer (Answer); a TV-test level check
+    // daily routine, platform -> core: listening began; the answer (Answer)
     void listen_started();
     void listen_result(int answer);
     void set_custom(const Custom* table);        // custom.bin's table (null: none); a reworded routine starts afresh
-    void level_result(int db, int loud_pct);     // dBFS (-90..0) and the share of loud frames, 0..100
     bool routines_on() const { return has_routines && !(s.opts & OPT_NO_ROUTINES); }
     bool holiday() const;                        // holiday mode, or today is in a page's holiday range
     bool holiday_on(int day) const;              // the same for a local day (-1: unknown)
@@ -650,8 +640,7 @@ struct Game {
     int clock_min(int t) const;                  // a ClockSet (bedtime, wake-ups) as a minute of the day
     void set_clock_min(int t, int minute);
     int stars_today() const;
-    int link(bool sample_waiting = false) const; // Link: what the radio should do now
-    bool tv_on() const { return s.opts & OPT_TV_TEST; }
+    int link() const; // Link: what the radio should do now
     // settings sync with the parent page (server/API.md): read, apply a newer page config, synced
     Settings settings() const;
     void apply_settings(u32 rev, const Settings& page, u32 present);
@@ -754,10 +743,11 @@ public:
 private:
     void routine_input(int type, int x, int y);
     void routine_page_input(int type, int x, int y);
-    void check_tv();
-    bool tv_may_listen() const;
     void routine_cancel();
-    void touched(int key) { s.cfg_dirty |= (u16)(1 << key); cfg_gen[key]++; }
+    u32 cfg_dirty() const { return s.cfg_dirty | (u32)s.cfg_dirty_hi << 16; }
+    void set_cfg_dirty(u32 d) { s.cfg_dirty = (u16)d; s.cfg_dirty_hi = (u16)(d >> 16); }
+    void touched(int key) { set_cfg_dirty(cfg_dirty() | 1u << key); cfg_gen[key]++; }
+    void set_hatch_day(u32 day);
     u32 random();
     u32 crandom();
 };

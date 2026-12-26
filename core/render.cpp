@@ -2718,21 +2718,20 @@ static void scene_ask(const Game& g) {
 }
 
 static void routine_help(const Game& g, int rows) {
-    const char* help[3] = {T(S_RT_HELP_1), T(S_RT_HELP_2), T(S_RT_HELP_3)};
+    const char* help[2] = {T(S_RT_HELP_1), T(S_RT_HELP_2)};
     (void)g;
-    for (int k = 0; k < 3; k++) text_fit(help[k], SCREEN_W / 2, SET_Y0 + rows * SET_ROW_H + 16 + k * 18, 1, DIM);
+    for (int k = 0; k < 2; k++) text_fit(help[k], SCREEN_W / 2, SET_Y0 + rows * SET_ROW_H + 16 + k * 18, 1, DIM);
 }
 
 // Settings > GÜNLÜK RUTİN
 static void scene_routine(const Game& g) {
-    static const short names[RT_ROWS] = {S_QUESTIONS, S_HOLIDAY, S_TV_TEST, S_HABITS, S_LOVE_ROW, S_BACK};
+    static const short names[RT_ROWS] = {S_QUESTIONS, S_HOLIDAY, S_HABITS, S_LOVE_ROW, S_BACK};
     text(T(S_ROUTINE_ROW), SCREEN_W / 2, 30, 2, YELLOW);
     for (int i = 0; i < RT_ROWS; i++) {
         char v[96] = "";
         switch (i) {
         case RT_ON:      cat(v, !g.has_routines ? T(S_NO_PACK) : (g.s.opts & OPT_NO_ROUTINES) ? T(S_OFF) : T(S_ON)); break;
         case RT_HOLIDAY: cat(v, g.s.opts & OPT_HOLIDAY ? T(S_ON) : T(S_OFF)); break;
-        case RT_TV:      cat(v, g.tv_on() ? T(S_ON) : T(S_OFF)); break;
         case RT_LOVE:    utoa(g.s.love, v); break;   // the toy box's "I love mum and dad" presses
         }
         settings_row(g, i, T(names[i]), v, false);

@@ -116,18 +116,16 @@ API(up_listen_q) int up_listen_q() { return G.listen_q; }
 API(up_listen_take) void up_listen_take() { G.listen_req = LREQ_NONE; }
 API(up_listen_started) void up_listen_started() { G.listen_started(); }
 API(up_listen_result) void up_listen_result(int a) { G.listen_result(a); }
-API(up_level_result) void up_level_result(int db, int pct) { G.level_result(db, pct); }
 API(up_q_key) const char* up_q_key(int q) { return q >= 0 && q < Q_COUNT ? Q_KEY[q] : ""; }
 API(up_q_count) int up_q_count() { return Q_COUNT; }
 API(up_r_stage) int up_r_stage() { return G.r_stage; }
 API(up_r_q) int up_r_q() { return G.r_q; }
 API(up_r_ans) int up_r_ans(int q) { return q >= 0 && q < Q_COUNT ? G.ans(q) : 0; }   // (r_ans has 12 slots)
 API(up_stars_today) int up_stars_today() { return G.stars_today(); }
-API(up_link) int up_link(int sample_waiting) { return G.link(sample_waiting != 0); }
-API(up_tv_day) int up_tv_day() { return G.s.tv_day; }
+API(up_link) int up_link() { return G.link(); }
 // settings sync with the parent page (server/API.md): a Settings struct the page reads and writes
 static Settings SET;
-API(up_settings_buf) u16* up_settings_buf() { return SET.v; }   // v[K_COUNT], hol[HOL_MAX][2], then tv_day
+API(up_settings_buf) u16* up_settings_buf() { return SET.v; }   // v[K_COUNT], hol[HOL_MAX][2]
 API(up_settings_count) int up_settings_count() { return K_COUNT; }
 API(up_get_settings) void up_get_settings() { SET = G.settings(); }
 API(up_apply_settings) void up_apply_settings(u32 rev, int present) { G.apply_settings(rev, SET, (u32)present); }

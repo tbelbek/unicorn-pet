@@ -128,8 +128,6 @@
       <label class="stat" style="grid-template-columns:auto 1fr"><span>Dinleyici</span>
         <input type="url" id="listener" placeholder="http://mac.local:8765 (boşsa ✔/✖ düğmeleri)"></label>
       <label class="stat" style="grid-template-columns:auto 1fr"><span>Jeton</span><input type="password" id="token" autocomplete="off"></label>
-      <label class="stat" style="grid-template-columns:auto 1fr"><input type="checkbox" id="tvloud">
-        <span>Odada TV açık (TV testi her dakika ses seviyesine bakar)</span></label>
       <div class="seg">
         <button class="b" id="pagechg" title="Ebeveyn sayfasında (taklit) tatil modunu ve parlaklığı değiştirir">SAYFADA DEĞİŞTİR</button>
         <button class="b" id="syncnow" title="Cihaz dinleyiciye bağlandığında yaptığı gibi: ayarları al, durumu gönder">EŞİTLE (SAYFA)</button>
@@ -570,8 +568,8 @@ function frame(now) {
 
 // ---- her daily routine: the board's audio.cpp (listening) and net.cpp (the listener) ----------
 const ANS = { YES: 1, NO: 2, UNCLEAR: 3, SILENT: 4, SAID: 5, TAP_YES: 6, TAP_NO: 7, NO_LISTENER: 8 };
-const LK = { YESNO: 0, OPEN: 1, LEVEL: 2, TV: 3 }, LREQ = { LISTEN: 1, CANCEL: 2 };
-const LINKS = ["kapalı", "açık (soru / TV örneği için)", "hep açık (şarjda)"];
+const LREQ = { LISTEN: 1, CANCEL: 2 };
+const LINKS = ["kapalı", "açık (soru için)", "hep açık (şarjda)"];
 const ANS_NAMES = ["", "yes", "no", "unclear", "silent", "said", "tap_yes", "tap_no"];
 const qKey = (q) => { const p = w.up_q_key(q), b = new Uint8Array(w.memory.buffer, p, 32); return new TextDecoder().decode(b.slice(0, b.indexOf(0))); };
 for (const id of ["listener", "token"]) {                 // this browser's own dev settings (never sent anywhere else)
@@ -579,7 +577,7 @@ for (const id of ["listener", "token"]) {                 // this browser's own 
   $(id).onchange = () => { try { localStorage.setItem("unicorn-pet-" + id, $(id).value); } catch {} };
 }
 const listenerUrl = () => $("listener").value.trim().replace(/\/+$/, "");
-let listenGen = 0, tvSent = 0;
+let listenGen = 0;
 const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 function localIso() {                                     // X-Recorded-At: the toy's local time with its offset
   const d = new Date(wallMs), off = -d.getTimezoneOffset(), p = (n) => String(Math.abs(n)).padStart(2, "0");
@@ -652,31 +650,20 @@ async function hear(q, kind) {                            // after she has asked
   if (gen === listenGen && powered) w.up_listen_result(a);
   syncNow();                                              // connected anyway: the settings too
 }
-async function tvSample() {                               // TV test: 5 s for the listener, nothing shown
-  tvSent++;
-  if (!listenerUrl()) return;
-  const rec = await record(false, 5);
-  if (!rec) return;
-  try { await post("/v1/tv-sample", rec.wav, { "Content-Type": "audio/wav", "X-Recorded-At": localIso() }, 6000); syncNow(); } catch {}
-}
 function listenRequest() {
   const req = w.up_listen_req(), kind = w.up_listen_kind(), q = w.up_listen_q();
   w.up_listen_take();
   if (req === LREQ.CANCEL) { listenGen++; return; }
-  if (kind === LK.LEVEL) {                                // ~1 s of ambient level, measured on the toy only
-    const tv = $("tvloud").checked;
-    w.up_level_result(tv ? -30 : -70, tv ? 90 : 5);       // (the next tick asks for a sample if it lasts)
-  } else if (kind === LK.TV) tvSample();
-  else hear(q, kind);
+  hear(q, kind);
 }
 
 // ---- settings sync with the parent page (server/API.md), or its mock when no listener is set ------------------
 const SKEYS = ["routines", "questions", "wake_weekday", "wake_weekend", "bedtime", "holiday", "holiday_ranges",
-               "tv_test", "lang", "volume", "brightness", "play_min", "break_min", "calm", "shake"];
+               null, "lang", "volume", "brightness", "play_min", "break_min", "calm", "shake"];   // a SetKey each; null: a free slot
 const LANG_CODES = ["tr", "en", "es", "fr", "de", "pt", "it", "ru", "sv", "id"], HOL_MAX = 4;
 const Q2 = SKEYS.length;                                  // K_QUESTIONS2: the questions from bit 16 on
 const KID = Q2 + 1;                                       // K_KID_BDAY: (year - 2000) << 9 | month << 5 | day, 0 = none
-const BOOL_KEYS = new Set(["routines", "holiday", "tv_test", "calm", "shake"]), TIME_KEYS = new Set(["wake_weekday", "wake_weekend", "bedtime"]);
+const BOOL_KEYS = new Set(["routines", "holiday", "calm", "shake"]), TIME_KEYS = new Set(["wake_weekday", "wake_weekend", "bedtime"]);
 const DAY0 = Date.UTC(2000, 0, 1), dayIso = (d) => new Date(DAY0 + d * 86400000).toISOString().slice(0, 10);
 const isoDay = (s) => Math.round((Date.parse(s + "T00:00:00Z") - DAY0) / 86400000);
 const hhmm = (m) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
@@ -684,28 +671,27 @@ function toySettings() {                                  // the core's Settings
   w.up_get_settings();
   const K = w.up_settings_count(), a = new Uint16Array(w.memory.buffer, w.up_settings_buf(), K + HOL_MAX * 2), out = {};
   SKEYS.forEach((k, i) => {
+    if (!k) return;
     const v = a[i];
     if (k === "questions") { out[k] = {}; for (let q = 0; q < w.up_q_count(); q++) out[k][qKey(q)] = !!((q < 16 ? v : a[Q2]) >> (q & 15) & 1); }
     else if (k === "holiday_ranges") out[k] = Array.from({ length: v }, (_, r) => [dayIso(a[K + r * 2]), dayIso(a[K + r * 2 + 1])]);
     else out[k] = BOOL_KEYS.has(k) ? !!v : TIME_KEYS.has(k) ? hhmm(v) : k === "lang" ? LANG_CODES[v] : v;
   });
-  out.tv_test_since = w.up_tv_day() ? dayIso(w.up_tv_day()) : "";
   const b = a[KID], p2 = (n) => String(n).padStart(2, "0");
   out.kid_bday = b ? `${2000 + (b >> 9)}-${p2(b >> 5 & 15)}-${p2(b & 31)}` : "";
   return out;
 }
 function applyPage(rev, js) {                             // the page's JSON into the core (it checks every value)
   w.up_get_settings();
-  const K = w.up_settings_count(), a = new Uint16Array(w.memory.buffer, w.up_settings_buf(), K + HOL_MAX * 2 + 1);
+  const K = w.up_settings_count(), a = new Uint16Array(w.memory.buffer, w.up_settings_buf(), K + HOL_MAX * 2);
   let present = 0;
-  if (typeof js.tv_test_since === "string") a[K + HOL_MAX * 2] = js.tv_test_since ? isoDay(js.tv_test_since) : 0;
   if (typeof js.kid_bday === "string") {                  // the core refuses a day that is not real
     const m = /^(\d{4})-(\d\d)-(\d\d)$/.exec(js.kid_bday);
     if (!js.kid_bday) { a[KID] = 0; present |= 1 << KID; }
     else if (m && +m[1] >= 2000 && +m[1] < 2128) { a[KID] = (+m[1] - 2000) << 9 | +m[2] << 5 | +m[3]; present |= 1 << KID; }
   }
   SKEYS.forEach((k, i) => {
-    if (!(k in js)) return;
+    if (!k || !(k in js)) return;
     const v = js[k];
     if (k === "questions") {
       for (let q = 0; q < w.up_q_count(); q++) {
@@ -759,7 +745,7 @@ async function syncNow() {
     } else {                                              // the mock
       if (page.settings && page.rev !== w.up_cfg_rev()) applyPage(page.rev, page.settings);
       const mine = status(w.up_cfg_rev()).settings, merged = { ...(page.settings || mine) };
-      for (const k of SKEYS) if (!page.last || JSON.stringify(mine[k]) !== JSON.stringify(page.last[k])) merged[k] = mine[k];
+      for (const k of SKEYS) if (k && (!page.last || JSON.stringify(mine[k]) !== JSON.stringify(page.last[k]))) merged[k] = mine[k];
       if (JSON.stringify(merged) !== JSON.stringify(page.settings)) { page.settings = merged; page.rev = Math.max(page.rev, w.up_cfg_rev()) + 1; }
       page.last = mine;
       w.up_settings_synced();
@@ -833,7 +819,7 @@ function panel() {
   const st = ["soruyor", "dinliyor", "✔ / ✖ bekliyor", "cevap verdi"];
   $("rq").textContent = w.up_scene() === 22 ? `${qKey(w.up_r_q())} · ${st[w.up_r_stage()]}` : packs.routines ? "–" : $("rtest").checked ? "– (paketsiz deneme)" : "routines_tr.bin yok";
   $("rstars").textContent = `${w.up_stars_today()} yıldız`;
-  $("radio").textContent = LINKS[w.up_link(0)] + (tvSent ? ` · ${tvSent} TV örneği` : "");
+  $("radio").textContent = LINKS[w.up_link()];
   $("sync").textContent = `rev ${w.up_cfg_rev()}${w.up_cfg_dirty() ? " · cihazda değişti" : ""}${!listenerUrl() && page.rev !== w.up_cfg_rev() ? ` · sayfada rev ${page.rev}` : ""}`;
   const away = w.up_away_ms();
   $("play").textContent = away ? `dışarıda, ${Math.ceil(away / 60000)} dk sonra döner`

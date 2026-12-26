@@ -64,19 +64,22 @@ bool Game::load(const u8* data, u32 len) {
     if (data[0] < 8) tmp.wake_we10 = WAKE_WE_DEFAULT10;   // v7's spare byte was 0; the routine starts afresh
     if (data[0] < 9) {                     // Q_BATH went in at bit 11: Q_HAPPY (and r_done's morning hello) move up
         auto up = [](u16 v) { return (u16)((v & 0x7FF) | (v >> 11) << 12); };
-        tmp.old_r_asked = up(tmp.old_r_asked); tmp.old_r_done = up(tmp.old_r_done); tmp.old_q_off = up(tmp.old_q_off);
+        tmp.old_r_asked = up(tmp.old_r_asked); tmp.old_r_done = up(tmp.old_r_done); tmp.cfg_dirty_hi = up(tmp.cfg_dirty_hi);
     }
     if (data[0] < 10) {                    // v10: 32-bit masks (the questions after Q_HAPPY); the hello bit moves to Q_COUNT
         tmp.r_asked = tmp.old_r_asked & 0x1FFFu;
-        tmp.q_off = tmp.old_q_off & 0x1FFFu;
+        tmp.q_off = tmp.cfg_dirty_hi & 0x1FFFu;
+        tmp.cfg_dirty_hi = 0;
         tmp.r_done = (tmp.old_r_done & 0x1FFFu) | (u32)(tmp.old_r_done >> 13 & 1) << Q_COUNT;
     }
     if (data[0] >= 10 && data[0] < 13)     // v13: the parents' own routines took bits 20..27; the hello moves up
         tmp.r_done = (tmp.r_done & ((1u << 20) - 1)) | (tmp.r_done >> 20 & 1) << Q_COUNT;
-    tmp.old_r_asked = tmp.old_r_done = tmp.old_q_off = 0;
+    tmp.old_r_asked = tmp.old_r_done = 0;
     if (tmp.away_act >= ACT_COUNT) tmp.away_act = ACT_NONE;   // (a cosmetic: never a reason to lose the save)
     if (tmp.look > 4) tmp.look = 0;        // (the same)
     if (tmp.lamp > 3) tmp.lamp = 0;
+    tmp.opts &= (u8)~32;                   // the removed TV test: its switch and its day
+    tmp.old_tv_day = 0;
     if (tmp.kid_bday && kid_date(2000 + (tmp.kid_bday >> 9), tmp.kid_bday >> 5 & 15, tmp.kid_bday & 31) != tmp.kid_bday)
         tmp.kid_bday = 0;                  // (not a real day: no party, the page can send it again)
     if (!(tmp.life_flags & LIFE_UTC_AWAY)) tmp.away_until = 0;   // a local-time deadline: count powered time
@@ -220,7 +223,7 @@ void Game::hatch() {
     s.hatched = 1;
     want_save = 1;
     Cal c = today();                       // her birthday, if the clock knows the date
-    if (c.known) { s.hatch_day = c.day; s.party_year = (u8)(c.year - 2000); }
+    if (c.known) { s.hatch_day = c.day; s.party_year = (u8)(c.year - 2000); touched(K_HATCH_DAY); }
     go(SC_HATCH);
     cue(SFX_HATCH);
     burst(P_CONFETTI, SCREEN_W / 2, 230, 10);
@@ -403,6 +406,7 @@ void Game::check_life() {
     if (c.known && s.hatched && !s.hatch_day) {   // an older unicorn: today becomes her birthday
         s.hatch_day = c.day;
         s.life_flags |= LIFE_ADOPTED;
+        touched(K_HATCH_DAY);
         s.party_year = (u8)(c.year - 2000);
         want_save = 1;
     }
@@ -890,13 +894,14 @@ void Game::bed_input(int type, int x, int y) {   // bedtime page: changes apply 
         return;
     }
     switch (row) {
-    case BEDR_ON:   s.opts ^= OPT_NO_BEDTIME; break;
+    case BEDR_ON:   s.opts ^= OPT_NO_BEDTIME; touched(K_BED_ON); break;
     case BEDR_BED:  set_clock_min(T_BED, (clock_min(T_BED) + 1440 + step * 10) % 1440); touched(K_BEDTIME); break;
     case BEDR_WAKE: set_clock_min(T_WAKE, (clock_min(T_WAKE) + 1440 + step * 10) % 1440); touched(K_WAKE_WEEKDAY); break;
     case BEDR_WAKE_WE: set_clock_min(T_WAKE_WE, (clock_min(T_WAKE_WE) + 1440 + step * 10) % 1440); touched(K_WAKE_WEEKEND); break;
     case BEDR_LAMP: {                      // 10 -> 20 -> 30 min -> off -> 10 (left half: the other way)
         static const u8 NEXT[4] = {2, 0, 3, LAMP_OFF}, PREV[4] = {LAMP_OFF, 3, 0, 2};
         s.lamp = (step < 0 ? PREV : NEXT)[s.lamp & 3];
+        touched(K_LAMP);
         break;
     }
     case BEDR_BACK: set_page = 0; set_row = SET_SLEEP; break;
@@ -938,6 +943,18 @@ void Game::clock_input(int type, int x, int y) {
     cue(SFX_TAP);
 }
 
+// Her birthday, from the clock page or the parent page: no late party for one already past this year.
+void Game::set_hatch_day(u32 day) {
+    s.hatch_day = (u16)day;
+    s.life_flags &= (u8)~LIFE_ADOPTED;
+    Cal c = today(), h = calendar(day * 86400u);
+    if (!c.known) return;
+    int hd = h.mday > month_days(c.year, h.month) ? month_days(c.year, h.month) : h.mday;
+    int last = day_number(c.year, h.month, hd) < c.day ? c.year : c.year - 1;   // the last birthday before today
+    if (h.year == c.year) last = c.year;   // born this year: the first party is next year
+    if (last - 2000 > s.party_year) s.party_year = (u8)(last - 2000);
+}
+
 // Set the clock (seconds = 0) and, once she has hatched, her birthday. The platform writes the
 // RTC on F_CLOCK. A birthday set to today still gets its party today; one already past this year
 // does not throw a late party.
@@ -955,11 +972,8 @@ void Game::save_clock() {
         bool feb29 = ed_bmonth == 2 && ed_bday == 29;
         auto fits = [&](int yr) { return !feb29 || leap(yr); };   // a 29 February birthday needs a leap year
         while (!fits(y) || on(y) > today_n) y--;   // she cannot be born in the future
-        s.hatch_day = (u16)on(y);
-        s.life_flags &= (u8)~LIFE_ADOPTED;
-        int last = on(ed_year) < today_n ? ed_year : ed_year - 1;   // the last birthday before today
-        if (y == ed_year) last = ed_year;  // born this year: the first party is next year
-        if (last - 2000 > s.party_year) s.party_year = (u8)(last - 2000);
+        if (on(y) != s.hatch_day) touched(K_HATCH_DAY);
+        set_hatch_day(on(y));
     }
     want_save = 1;
     set_page = PG_HUB;
@@ -2476,7 +2490,7 @@ u32 Game::tick(u32 dt) {
     left -= d;
     acc_ms += d;
     while (acc_ms >= STEP_MS) {
-        if (s.hatched) { check_bedtime(); check_routine(); check_tv(); acc_news(); check_poll(); }   // every step (dark fast-forward too)
+        if (s.hatched) { check_bedtime(); check_routine(); acc_news(); check_poll(); }   // every step (dark fast-forward too)
         if (!screen_on && s.hatched && (scene == SC_HOME || scene == SC_SLEEP || scene == SC_AWAY ||
                                         scene == SC_LOUNGE)) {
             u32 n = acc_ms - acc_ms % STEP_MS;
@@ -2937,7 +2951,7 @@ void Game::routine_input(int type, int x, int y) {   // only the buttons answer;
     listen_result(btn == 0 ? ANS_TAP_YES : ANS_TAP_NO);
 }
 
-// Settings > GÜNLÜK RUTİN: the questions on/off, holiday mode, TV test mode, the week's stars.
+// Settings > GÜNLÜK RUTİN: the questions on/off, holiday mode, the week's stars.
 void Game::routine_page_input(int type, int x, int y) {
     (void)x;
     if (set_page == PG_HABITS) {           // the table: any press goes back
@@ -2958,11 +2972,6 @@ void Game::routine_page_input(int type, int x, int y) {
     switch (row) {
     case RT_ON:      s.opts ^= OPT_NO_ROUTINES; touched(K_ROUTINES); break;
     case RT_HOLIDAY: s.opts ^= OPT_HOLIDAY; touched(K_HOLIDAY); break;
-    case RT_TV:
-        s.opts ^= OPT_TV_TEST;
-        s.tv_day = tv_on() && today().known ? today().day : 0;   // seven days from now
-        touched(K_TV_TEST);
-        break;
     case RT_HABITS:  set_page = PG_HABITS; break;
     case RT_LOVE:    break;                // a count to read
     case RT_BACK:    set_page = PG_MAIN; set_row = SET_ROUTINE; break;
@@ -2972,66 +2981,14 @@ void Game::routine_page_input(int type, int x, int y) {
     cue(SFX_TAP);
 }
 
-// TV test mode: by day, a ~1 s level check once a minute, on the toy only; a 5 s sample for the listener
-// only when the sound lasts (two loud, sustained checks in a row: not a slammed door), at most TV_PER_HOUR
-// an hour and none while the same sound simply goes on (TV_SAME_MIN, unless its level changed). It
-// switches itself off TV_DAYS after it was switched on.
-void Game::check_tv() {
-    if (!tv_on()) return;
-    Cal c = today();
-    if (c.known && !s.tv_day) { s.tv_day = c.day; want_save = 1; }
-    if (c.known && c.day >= s.tv_day + TV_DAYS) {
-        s.opts &= (u8)~OPT_TV_TEST;
-        s.tv_day = 0;
-        touched(K_TV_TEST);
-        want_save = 1;
-        return;
-    }
-    if (!tv_may_listen()) return;
-    if (tv_check_at && since(tv_check_at) < TV_CHECK_MS) return;
-    tv_check_at = stamp();
-    listen_req = LREQ_LISTEN;
-    listen_kind = LK_LEVEL;
-}
-
-// The microphone is free and it is the TV test's time: by day, never at bedtime or with an untrusted clock.
-bool Game::tv_may_listen() const {
-    return today().known && phase() == PH_DAY && !bedtime() && scene != SC_ASK && !listen_req;
-}
-
-void Game::level_result(int db, int loud_pct) {
-    if (!tv_on()) return;
-    if (!tv_may_listen()) { tv_loud = 0; return; }   // a late result: the evening (or a question) came meanwhile
-    bool loud = db >= TV_LEVEL_DB && loud_pct >= TV_SUSTAIN_PCT;
-    tv_db = (i8)(db < -127 ? -127 : db > 0 ? 0 : db);
-    if (!loud) { tv_loud = 0; tv_quiet_since = 1; return; }
-    if (++tv_loud < 2) return;             // one loud check is a door, a shout, a dropped toy
-    int n = 0, oldest = 0, newest = -1;
-    for (int i = 0; i < TV_PER_HOUR; i++) {
-        if (tv_samples[i] && since(tv_samples[i]) < 3600000u) n++;
-        if (!tv_samples[i] || (tv_samples[oldest] && since(tv_samples[i]) > since(tv_samples[oldest]))) oldest = i;
-        if (tv_samples[i] && (newest < 0 || since(tv_samples[i]) < since(tv_samples[newest]))) newest = i;
-    }
-    if (n >= TV_PER_HOUR) return;
-    bool same = newest >= 0 && since(tv_samples[newest]) < TV_SAME_MIN * 60000u && !tv_quiet_since &&
-                iabs(tv_db - tv_sample_db) < TV_CHANGE_DB;
-    if (same) return;
-    tv_samples[oldest] = stamp();
-    tv_sample_db = tv_db;
-    tv_quiet_since = 0;
-    tv_loud = 0;
-    listen_req = LREQ_LISTEN;
-    listen_kind = LK_TV;
-}
-
 // What the radio should do (fw: net.cpp). The WiFi setup owns it while it runs; on USB power the link stays
-// up (settings sync, journal, samples, answers without a join); on battery for her question (the join
-// starts while she is still asking), a TV sample waiting to be sent, or a sync now and then (check_poll).
-int Game::link(bool sample_waiting) const {
+// up (settings sync, journal, answers without a join); on battery for her question (the join
+// starts while she is still asking) or a sync now and then (check_poll).
+int Game::link() const {
     if (wifi_busy()) return LINK_OFF;
     if (plugged) return LINK_STAY;
     if (polling) return LINK_NOW;          // a battery sync (check_poll)
-    if ((scene == SC_ASK && r_stage <= RS_LISTEN) || sample_waiting) return LINK_NOW;
+    if (scene == SC_ASK && r_stage <= RS_LISTEN) return LINK_NOW;
     return LINK_OFF;
 }
 
@@ -3053,7 +3010,6 @@ Settings Game::settings() const {
     t.v[K_BEDTIME] = (u16)clock_min(T_BED);
     t.v[K_HOLIDAY] = (s.opts & OPT_HOLIDAY) != 0;
     t.v[K_HOLIDAY_RANGES] = (u16)nh;
-    t.v[K_TV_TEST] = tv_on();
     t.v[K_LANG] = s.lang;
     t.v[K_VOLUME] = (u16)volume();
     t.v[K_BRIGHTNESS] = (u16)brightness();
@@ -3062,29 +3018,32 @@ Settings Game::settings() const {
     t.v[K_CALM] = calm();
     t.v[K_SHAKE] = !(s.opts & OPT_NO_SHAKE);
     t.v[K_KID_BDAY] = s.kid_bday;
-    t.tv_day = s.tv_day;
+    t.v[K_BED_ON] = !(s.opts & OPT_NO_BEDTIME);
+    t.v[K_LAMP] = (u16)(lamp_ms() / 60000);
+    t.v[K_HATCH_DAY] = s.hatched ? s.hatch_day : 0;
     return t;
 }
 
 SyncMark Game::sync_mark() const {
     SyncMark m;
-    m.dirty = s.cfg_dirty;
+    m.dirty = cfg_dirty();
     for (int k = 0; k < K_COUNT; k++) m.gen[k] = cfg_gen[k];
     return m;
 }
 
 void Game::settings_synced(const SyncMark& sent) {   // the page has these: clear what was not edited since
     polling = poll_fails = 0;              // a battery sync is done: the link may go
-    u16 was = s.cfg_dirty;
+    u32 was = cfg_dirty(), left = was;
     for (int k = 0; k < K_COUNT; k++)
-        if ((sent.dirty >> k & 1) && cfg_gen[k] == sent.gen[k]) s.cfg_dirty &= (u16)~(1 << k);
-    if (s.cfg_dirty != was) want_save = 1;   // (on USB power a sync comes every minute: no save for nothing)
+        if ((sent.dirty >> k & 1) && cfg_gen[k] == sent.gen[k]) left &= ~(1u << k);
+    set_cfg_dirty(left);
+    if (left != was) want_save = 1;   // (on USB power a sync comes every minute: no save for nothing)
 }
 
-Settings merge_settings(const Settings& mine, u16 dirty, const Settings& page, u32 present) {
-    static const u16 LO[K_COUNT] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0};
-    static const u16 HI[K_COUNT] = {1, 0xFFFF, 1439, 1439, 1439, 1, HOL_MAX, 1, LANG_COUNT - 1, VOL_OFF,
-                                    255, 240, 240, 1, 1, (1 << (Q_C1 - 16)) - 1, 0xFFFF};
+Settings merge_settings(const Settings& mine, u32 dirty, const Settings& page, u32 present) {
+    static const u16 LO[K_COUNT] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 0, 1};
+    static const u16 HI[K_COUNT] = {1, 0xFFFF, 1439, 1439, 1439, 1, HOL_MAX, 0, LANG_COUNT - 1, VOL_OFF,
+                                    255, 240, 240, 1, 1, (1 << (Q_C1 - 16)) - 1, 0xFFFF, 1, 30, 0xFFFF};
     Settings out = mine;
     for (int k = 0; k < K_COUNT; k++) {
         if (!(present >> k & 1) || (dirty >> k & 1) || page.v[k] < LO[k] || page.v[k] > HI[k]) continue;
@@ -3097,9 +3056,10 @@ Settings merge_settings(const Settings& mine, u16 dirty, const Settings& page, u
                 out.hol[i][1] = i < page.v[k] ? page.hol[i][1] : 0;
             }
         }
-        if (k == K_TV_TEST) out.tv_day = page.tv_day;
         u16 b = page.v[k];
         if (k == K_KID_BDAY && b && kid_date(2000 + (b >> 9), b >> 5 & 15, b & 31) != b) continue;   // not a real day
+        if (k == K_LAMP && b % 10) continue;
+        if (k == K_HATCH_DAY && !mine.v[k]) continue;   // an egg has no birthday yet
         out.v[k] = page.v[k];
     }
     return out;
@@ -3109,7 +3069,7 @@ Settings merge_settings(const Settings& mine, u16 dirty, const Settings& page, u
 // since the last sync keep their value (the person holding the toy is right there).
 void Game::apply_settings(u32 rev, const Settings& page, u32 present) {
     if (rev == s.cfg_rev) return;
-    Settings m = merge_settings(settings(), s.cfg_dirty, page, present);
+    Settings m = merge_settings(settings(), cfg_dirty(), page, present);
     auto opt = [&](u8 bit, bool on) { s.opts = (u8)(on ? s.opts | bit : s.opts & ~bit); };
     opt(OPT_NO_ROUTINES, !m.v[K_ROUTINES]);
     s.q_off = ~((u32)m.v[K_QUESTIONS] | (u32)m.v[K_QUESTIONS2] << 16) & Q_BUILTIN;   // the parents' own: always on
@@ -3118,10 +3078,6 @@ void Game::apply_settings(u32 rev, const Settings& page, u32 present) {
     set_clock_min(T_BED, m.v[K_BEDTIME]);
     opt(OPT_HOLIDAY, m.v[K_HOLIDAY]);
     for (int i = 0; i < HOL_MAX; i++) { s.hol[i][0] = m.hol[i][0]; s.hol[i][1] = m.hol[i][1]; }
-    opt(OPT_TV_TEST, m.v[K_TV_TEST]);
-    // the seven days count from the day it was switched on (the page's date, even if it arrives late)
-    Cal c = today();
-    s.tv_day = !tv_on() ? 0 : m.tv_day && (!c.known || m.tv_day <= c.day) ? m.tv_day : c.known ? c.day : 0;
     s.lang = (u8)m.v[K_LANG];
     s.volume = (u8)m.v[K_VOLUME];
     s.muted = 0;
@@ -3131,6 +3087,9 @@ void Game::apply_settings(u32 rev, const Settings& page, u32 present) {
     opt(OPT_CALM, m.v[K_CALM]);
     opt(OPT_NO_SHAKE, !m.v[K_SHAKE]);
     s.kid_bday = m.v[K_KID_BDAY];
+    opt(OPT_NO_BEDTIME, !m.v[K_BED_ON]);
+    s.lamp = (u8)(m.v[K_LAMP] == 0 ? LAMP_OFF : m.v[K_LAMP] == 10 ? 0 : m.v[K_LAMP] / 10);
+    if (s.hatched && m.v[K_HATCH_DAY] != s.hatch_day) set_hatch_day(m.v[K_HATCH_DAY]);
     routine_check();                       // switched off, muted, that question off or bedtime from the page
     s.cfg_rev = rev;
     want_save = 1;

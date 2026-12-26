@@ -19,6 +19,7 @@ static const uint32_t MESSAGE_MS = 20000;   // up to 96 KB over the LAN
 static const uint32_t PHOTO_GET_MS = 30000; // 322 KB over the LAN
 static const uint32_t CUSTOM_GET_MS = 60000;   // custom.bin: up to 1 MB, usually a few hundred KB
 static const uint32_t PING_MS = 2000, ANSWER_MS = 6000, HTTP_MS = 6000, POLL_MS = 60000, RETRY_MS = 60000;
+static const int SYNC_FAILS = 3;
 static const int BODY_MAX = 4096;          // the listener's JSON replies are small; anything bigger is refused
 static const char* const ANSWER_NAME[] = {"", "yes", "no", "unclear", "silent", "said", "tap_yes", "tap_no"};
 static const char* const LANG_CODE[LANG_COUNT] = {"tr", "en", "es", "fr", "de", "pt", "it", "ru", "sv", "id"};
@@ -53,7 +54,7 @@ static uint32_t wifi_seq;                  // the family page's last WiFi change
 static char zone_new[40];                  // the page's time zone on its way to the main task (under mx)
 static bool zone_come;
 static QueueHandle_t wifi_ops;             // its changes on their way to the main task (passwords: wiped there)
-static Job answer_job, tv_job;
+static Job answer_job;
 static volatile int want = LINK_OFF;
 static volatile bool held, joining;
 static volatile int home_probe;           // the core asked "at home?": 1 asked, 2 yes, 3 no (a scan on the net task)     // joining: a join under way (no light sleep then either)
@@ -226,10 +227,12 @@ static bool parse_config(const String& body, Settings* page, u32* present, u32* 
         int m = minutes_of(s[key] | "");
         if (m >= 0) { page->v[k] = (u16)m; *present |= 1u << k; }
     };
-    flag(K_ROUTINES, "routines"); flag(K_HOLIDAY, "holiday"); flag(K_TV_TEST, "tv_test");
-    flag(K_CALM, "calm"); flag(K_SHAKE, "shake");
+    flag(K_ROUTINES, "routines"); flag(K_HOLIDAY, "holiday");
+    flag(K_CALM, "calm"); flag(K_SHAKE, "shake"); flag(K_BED_ON, "bedtime_on");
     clock(K_WAKE_WEEKDAY, "wake_weekday"); clock(K_WAKE_WEEKEND, "wake_weekend"); clock(K_BEDTIME, "bedtime");
     number(K_VOLUME, "volume"); number(K_BRIGHTNESS, "brightness"); number(K_PLAY_MIN, "play_min"); number(K_BREAK_MIN, "break_min");
+    number(K_LAMP, "lamp_min");
+    if (u32 hd = day_of(s["her_bday"] | "")) { page->v[K_HATCH_DAY] = (u16)hd; *present |= 1u << K_HATCH_DAY; }   // "": an egg, none
     const char* lang = s["lang"] | "";
     for (int l = 0; l < LANG_COUNT; l++) if (!strcmp(lang, LANG_CODE[l])) { page->v[K_LANG] = (u16)l; *present |= 1u << K_LANG; }
     JsonObjectConst q = s["questions"];
@@ -246,7 +249,6 @@ static bool parse_config(const String& body, Settings* page, u32* present, u32* 
         u16 v = !*b ? 0 : sscanf(b, "%4d-%2d-%2d", &y, &m, &d) == 3 ? kid_date(y, m, d) : 0;
         if (!*b || v) { page->v[K_KID_BDAY] = v; *present |= 1u << K_KID_BDAY; }
     }
-    if (s["tv_test_since"].is<const char*>()) page->tv_day = (u16)day_of(s["tv_test_since"]);   // "" -> 0: today
     JsonArrayConst hr = s["holiday_ranges"];
     if (!hr.isNull() && hr.size() <= HOL_MAX) {
         int n = 0;
@@ -277,13 +279,12 @@ static String status_json(const Snap& sn, const Settings& st, u32 rev) {
         date_of(st.hol[i][0], t, sizeof t); r.add(String(t));
         date_of(st.hol[i][1], t, sizeof t); r.add(String(t));
     }
-    s["tv_test"] = st.v[K_TV_TEST] != 0;
-    u32 since = st.v[K_TV_TEST] ? (st.tv_day ? st.tv_day : sn.local_s / 86400) : 0;   // switched on just now: today
-    if (since) { date_of(since, t, sizeof t); s["tv_test_since"] = t; } else s["tv_test_since"] = "";
     s["lang"] = LANG_CODE[st.v[K_LANG] < LANG_COUNT ? st.v[K_LANG] : 0];
     s["volume"] = st.v[K_VOLUME]; s["brightness"] = st.v[K_BRIGHTNESS];
     s["play_min"] = st.v[K_PLAY_MIN]; s["break_min"] = st.v[K_BREAK_MIN];
     s["calm"] = st.v[K_CALM] != 0; s["shake"] = st.v[K_SHAKE] != 0;
+    s["bedtime_on"] = st.v[K_BED_ON] != 0; s["lamp_min"] = st.v[K_LAMP];
+    if (st.v[K_HATCH_DAY]) { date_of(st.v[K_HATCH_DAY], t, sizeof t); s["her_bday"] = t; } else s["her_bday"] = "";
     u16 kb = st.v[K_KID_BDAY];             // reported back unchanged: the toy never edits it
     if (kb) { snprintf(t, sizeof t, "%04d-%02d-%02d", 2000 + (kb >> 9), kb >> 5 & 15, kb & 31); s["kid_bday"] = t; }
     else s["kid_bday"] = "";
@@ -382,11 +383,11 @@ static void fetch_custom(int ver) {
 
 // GET /v1/config (a newer page config), then POST /v1/status with the result; the core applies the same
 // merge on the main task (Result). Called with `talk` held, while the link is up.
-static void sync_now() {
+static bool sync_now() {                   // false: the listener could not be reached
     xSemaphoreTake(mx, portMAX_DELAY);
     Snap sn = snap;
     xSemaphoreGive(mx);
-    if (!sn.valid) return;
+    if (!sn.valid) return true;
     char rev[12];
     snprintf(rev, sizeof rev, "%lu", (unsigned long)sn.rev);
     const char* hdr[] = {"X-Config-Rev", rev, nullptr};
@@ -395,7 +396,7 @@ static void sync_now() {
     u32 present = 0;
     u32 new_rev = sn.rev;
     int code = http("GET", "/v1/config", nullptr, 0, nullptr, HTTP_MS, hdr, &body);
-    if (code < 0) return;                  // nobody there
+    if (code < 0) return false;            // nobody there
     if (code == 200 && parse_config(body, &page, &present, &new_rev) && new_rev != sn.rev) {
         merged = merge_settings(sn.set, sn.mark.dirty, page, present);
         Result r = {R_CONFIG, 0, present, new_rev, page, {}};
@@ -444,6 +445,7 @@ static void sync_now() {
             memset(&op, 0, sizeof op);
         }
     }
+    return true;
 }
 
 static void upload_journal() {             // open answers recorded while nobody was listening
@@ -514,6 +516,7 @@ static uint32_t love_at;
 static void net_task(void*) {
     uint32_t last_sync = 0, retry_at = 0;
     bool synced_once = false;
+    int fails = 0;                         // syncs in a row that reached nobody on this link
     for (;;) {
         ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(1000));
         if (home_probe == 1) {             // before the listener check: the core asks with no listener set up too
@@ -525,9 +528,14 @@ static void net_task(void*) {
             home_probe = (held && WiFi.status() == WL_CONNECTED) || wifi_home_scan(copy, n) ? 2 : 3;
         }
         int w = want;
-        bool jobs = answer_job.full || tv_job.full || love_job;
+        bool jobs = answer_job.full || love_job;
         if (!conf_ok && answer_job.full) no_listener(answer_job);   // no config.json: nobody to ask
-        if (!conf_ok) { tv_job.full = false; love_job = false; continue; }
+        if (!conf_ok) { love_job = false; continue; }
+        if (held && fails >= SYNC_FAILS) {   // "connected", but nothing gets through (seen on the board): a fresh join
+            Serial.printf("wifi: %d syncs reached nobody (rssi %d, ip %s): joining again\n", fails, WiFi.RSSI(),
+                          WiFi.localIP().toString().c_str());
+            drop_link();
+        }
         if (held && WiFi.status() != WL_CONNECTED) drop_link();   // the link dropped (a router restart): join again below
         if (!jobs && w == LINK_OFF) {
             if (held) drop_link();
@@ -546,26 +554,19 @@ static void net_task(void*) {
             if (!held) {
                 retry_at = millis() + RETRY_MS;
                 if (answer_job.full) no_listener(answer_job);
-                tv_job.full = false;
                 love_job = false;                  // one try: the next status brings the presses
                 continue;
             }
             synced_once = false;
+            fails = 0;
         }
         xSemaphoreTake(talk, portMAX_DELAY);
         bool talked = false;
         if (answer_job.full) talked |= do_answer(answer_job);
         if (love_job) { love_job = false; talked = true; }   // the status below carries the new total
-        if (tv_job.full) {
-            char at[32];
-            iso(tv_job.local_s, snap.utc_offset, at, sizeof at);
-            const char* hdr[] = {"X-Recorded-At", at, nullptr};
-            talked |= http("POST", "/v1/tv-sample", tv_job.wav, tv_job.len, "audio/wav", HTTP_MS, hdr, nullptr) == 200;
-            tv_job.full = false;
-        }
         // connected anyway: the page's settings and the journal (on USB power right away, then every minute)
         if (talked || !synced_once || (w == LINK_STAY && millis() - last_sync >= POLL_MS)) {
-            sync_now();
+            fails = sync_now() ? 0 : fails + 1;
             upload_journal();
             last_sync = millis();
             synced_once = true;
@@ -590,7 +591,6 @@ void net_begin() {
     conf_ok = store_conf(&conf);
     uint32_t cap = 44 + 16000 * 2 * 8;     // 8 s of 16 kHz mono: every recording fits
     answer_job.wav = (uint8_t*)ps_malloc(cap);
-    tv_job.wav = (uint8_t*)ps_malloc(cap);
     jbuf = (uint8_t*)ps_malloc(cap);
     mbuf = (char*)ps_malloc(MBUF_SIZE);
     pbuf[0] = (char*)ps_malloc(PHOTO_BYTES + 1024);
@@ -616,9 +616,7 @@ void net_answer(int question, int kind, const uint8_t* wav, uint32_t len) {
     hand_over(answer_job, question, kind, wav, len);
     if (!answer_job.full) { Result r = {R_ANSWER, ANS_NO_LISTENER, 0, 0, {}, {}}; push(r); }   // no room: the buttons
 }
-void net_tv_sample(const uint8_t* wav, uint32_t len) { hand_over(tv_job, 0, LK_TV, wav, len); }
-bool net_sample_waiting() { return tv_job.full; }
-bool net_busy() { return held || joining || answer_job.full || tv_job.full || love_job || love_at || home_probe == 1; }
+bool net_busy() { return held || joining || answer_job.full || love_job || love_at || home_probe == 1; }
 
 void net_poll(Game& g, uint32_t now) {
     static uint32_t last_snap, last_nets;
@@ -664,7 +662,7 @@ void net_poll(Game& g, uint32_t now) {
         if (task) xTaskNotifyGive(task);
     }
     // the radio policy; the WiFi setup (or one about to start) takes the radio from everyone
-    int w = g.wifi_req == WREQ_START ? LINK_OFF : g.link(net_sample_waiting());
+    int w = g.wifi_req == WREQ_START ? LINK_OFF : g.link();
     if (w != want) { want = w; if (task) xTaskNotifyGive(task); }
     if (held) g.home_result(true);         // connected to a known network: at home
     else if (g.home_req && !home_probe) { home_probe = 1; if (task) xTaskNotifyGive(task); }

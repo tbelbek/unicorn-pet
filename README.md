@@ -282,19 +282,14 @@ day "what made you happy today?". The schedule is `SCHEDULE` in `tools/routines.
   for /v1/ping, 6 s for the answer) she shows a big ✔ and ✖ and the child taps; the open question then gets
   a kind reply anyway and the recording is kept (at most 7 days and 0.5 MB, on the card or LittleFS) and sent
   to the journal the next time the toy reaches the listener.
-- **Parent settings > GÜNLÜK RUTİN:** questions on/off (PAKET YOK without the pack), holiday mode, TV test
-  mode, the week's stars. Every one of them, the wake-up times, bedtime, per-question switches, holiday date
+- **Parent settings > GÜNLÜK RUTİN:** questions on/off (PAKET YOK without the pack), holiday mode,
+  the week's stars. Every one of them, the wake-up times, bedtime (on/off, time, night light), her birthday, per-question switches, holiday date
   ranges and the toy's own settings can also be changed on the listener's parent page: the toy fetches
   `/v1/config` and posts `/v1/status` whenever it is connected anyway; a setting changed on the toy itself
   since the last sync wins over the page for that key. Stored in the save (v8; a v7 save loads with the
   routine starting fresh and the weekend wake-up at 08:00).
-- **TV test mode** (off by default, by day only, it switches itself off after 7 days): once a minute the
-  microphone is on for about a second and the toy measures the level, on the toy only. Only when two checks
-  in a row find sustained sound (`TV_LEVEL_DB`, `TV_SUSTAIN_PCT` in `core/unicorn.h`) does it record 5 s
-  for the listener (/v1/tv-sample), at most six an hour and not again within 10 minutes while the same sound
-  goes on. The toy shows and says nothing.
 - **Radio and power:** off by default. On battery the toy joins WiFi when she starts asking (so the link is
-  ready for the answer) or to send a TV sample, and leaves right after. On USB power it stays connected
+  ready for the answer) and leaves right after. On USB power it stays connected
   (modem sleep, no light sleep) and syncs the parent page every minute, sends the journal at once and needs
   no join for an answer; unplugging drops the link. The clock sync, a firmware update, the listener and a
   parent's WiFi setup share one radio (`wifi_join`/`wifi_leave` count the users; the setup waits until
@@ -310,7 +305,7 @@ day "what made you happy today?". The schedule is `SCHEDULE` in `tools/routines.
 In the emulator the routine runs on emulated time: the panel's **GÜNLÜK RUTİN** box shows the question
 and the radio; with a **Dinleyici** (listener) address the browser microphone records and posts to it
 (1× speed; the listener must allow the page's origin), otherwise the ✔ / ✖ buttons answer. "Rutini dene"
-runs the routine without the private pack (pictures only), "Odada TV açık" plays the TV test's level check,
+runs the routine without the private pack (pictures only),
 and the parent page is mocked when no listener is set (SAYFADA DEĞİŞTİR, EŞİTLE).
 
 ### The private files
@@ -343,7 +338,7 @@ language, her greetings carry the child's name.
 make -C test               # host: every event, mini-game, petting, idle life, particles, sound,
                            # screen-time limit and the door, RTC breaks, saves v1..v7->v8, calendar, album,
                            # the daily routine (schedule, re-ask, silence rules, answers, variants), the
-                           # settings sync, TV test mode, the radio policy, damaged voice packs,
+                           # settings sync, the radio policy, damaged voice packs,
                            # interpolation,
                            # save/load, screen-off, tick-size independence, a week of neglect;
                            # dumps a screenshot per event to test/out/*.png

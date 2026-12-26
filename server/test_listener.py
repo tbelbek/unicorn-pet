@@ -148,13 +148,6 @@ class Audio(unittest.TestCase):
         self.assertTrue(L.has_voice(array.array("h", tone(0.15, -40, 1, 5, noise_db=-55))), "a quiet 'hı hı' far away")
         self.assertFalse(L.has_voice(array.array("h", tone(0, -60, total=5, noise_db=-47))), "a loud fan, nobody")
 
-    def test_tv_guess_shape(self):
-        g, c, why = L.tv_guess(array.array("h", tone(5, -25, total=5, noise_db=-40)))
-        self.assertIn(g, ("tv", "not_tv"))
-        self.assertTrue(0.5 <= c <= 1, c)
-        g, _, _ = L.tv_guess(array.array("h", [0] * 80000))
-        self.assertEqual(g, "not_tv", "silence is not TV")
-
 
 class Sync(unittest.TestCase):
     def toy(self, state, rev, **changes):
@@ -217,6 +210,25 @@ class Sync(unittest.TestCase):
             P.toy_report(s, {"rev": rev, "settings": toy})
             self.assertEqual((s["settings"]["zone"], s["rev"]), ("Europe/Istanbul", rev))
 
+    def test_settings_the_toy_tells_first(self):
+        s = P.new_state()
+        self.assertNotIn("lamp_min", P.config_for(s, 9)["settings"], "no guess goes out before the toy's own value")
+        self.assertNotIn("lamp_min", P.tab_rutinler(s))
+        form = {"_tab": ["rutinler"], "wake_weekday": ["07:00"], "wake_weekend": ["08:00"], "bedtime": ["19:30"]}
+        self.assertNotIn("bedtime_on", P.form_patch(form, s), "an unknown one is not switched off by its missing box")
+        self.toy(s, 0, bedtime_on=True, lamp_min=10, her_bday="2026-10-31")
+        self.assertIn('name="lamp_min"', P.tab_rutinler(s))
+        self.assertIn('value="2026-10-31"', P.tab_oyuncak(s))
+        self.assertIs(P.form_patch(form, s)["bedtime_on"], False)
+        for bad in ({"lamp_min": 15}, {"lamp_min": True}, {"her_bday": "2099-01-01"}, {"her_bday": "2000-05-05"}, {"bedtime_on": 1}):
+            with self.assertRaises(ValueError):
+                P.page_change(s, bad)
+        P.page_change(s, {"lamp_min": 30, "her_bday": "2025-05-05"})
+        rev = P.config_for(s, 0)["rev"]    # the toy fetches it; meanwhile a parent switched bedtime off on the toy
+        self.toy(s, rev, bedtime_on=False, lamp_min=30, her_bday="2025-05-05")
+        self.assertEqual([s["settings"][k] for k in P.TOY_FIRST], [False, 30, "2025-05-05"])
+        self.assertIsNone(P.config_for(s, s["rev"]))
+
     def test_conflict_toy_wins_per_key(self):
         s = P.new_state()
         P.page_change(s, {"volume": 1, "brightness": 90})
@@ -276,16 +288,14 @@ class Sync(unittest.TestCase):
         s["days"][today] = {"answers": [{"q": k, "a": x[:10], "t": x} for k in P.QKEYS], "stars": 1}
         s["toy"].update(last_seen="2026-11-13T10:00:00+01:00", fw=x, battery=x, plugged=x, update=x, rev=x)
         s["settings"].update(wake_weekday=x, wake_weekend=x, bedtime=x, brightness=x, play_min=x, break_min=x,
-                             holiday_ranges=[[x, x]], tv_test=True, tv_test_since=x)
+                             holiday_ranges=[[x, x]])
         with tempfile.TemporaryDirectory() as d:
-            j, tv = Path(d) / "j", Path(d) / "tv"
-            j.mkdir(), tv.mkdir()
+            j = Path(d) / "j"
+            j.mkdir()
             (j / "2026-11-13.md").write_text(f"# 2026-11-13\n\n## {x} — {x}\n\n{x}\n\n[ses]({x})\n")
-            (tv / "2026-11-13_200000.json").write_text(json.dumps(
-                {"guess": x, "confidence": x, "label": x, "why": {"top": [[x, 0.5]]}}))
-            cfg = {"journal": j, "tv": tv}
-            for html in (P.tab_rutinler(s), P.tab_gunluk(cfg), P.tab_tv(cfg, s), P.tab_oyuncak(s),
-                         P.page(x, "", "tv").decode(), P.login_page(x).decode()):
+            cfg = {"journal": j}
+            for html in (P.tab_rutinler(s), P.tab_gunluk(cfg), P.tab_oyuncak(s),
+                         P.page(x, "", "oyuncak").decode(), P.login_page(x).decode()):
                 self.assertEqual(html.count("<script"), html.count("<script>async"), "only the page's own script")
                 self.assertNotIn('"\'', html)
 
@@ -319,17 +329,20 @@ class Sync(unittest.TestCase):
                 P.toy_report(s, bad)
         for bad in ("2026-99-99", "2026-02-30", "26-11-13"):
             with self.assertRaises(ValueError, msg=bad):
-                P.page_change(s, {"tv_test_since": bad})
+                P.page_change(s, {"kid_bday": bad})
             with self.assertRaises(ValueError, msg=bad):
                 P.page_change(s, {"holiday_ranges": [[bad, "2027-01-01"]]})
-        self.toy(s, 1, tv_test=True, tv_test_since="2026-99-99")
-        self.assertEqual(s["settings"]["tv_test_since"], "", "a bad date from the toy is dropped")
-        s["settings"]["tv_test_since"] = "2026-99-99"  # a state file from before: the page still renders
-        self.assertIn("TV test modu", P.tab_tv({"tv": Path("/nonexistent")}, s))
-        self.toy(s, 2, tv_test=True, tv_test_since="9999-12-31")  # its end date cannot even be written
-        self.assertNotEqual(s["settings"]["tv_test_since"], "9999-12-31")
-        s["settings"]["tv_test_since"] = "9999-12-31"
-        self.assertIn("TV test modu", P.tab_tv({"tv": Path("/nonexistent")}, s))
+        self.toy(s, 1, tv_test=True, tv_test_since="2026-11-01")   # a toy whose firmware still has the TV test
+        self.assertNotIn("tv_test", s["settings"])
+        with tempfile.TemporaryDirectory() as d:   # and a state file from then
+            st = P.Store(Path(d) / "state.json")
+            for x in (s["settings"], s["toy_settings"]):
+                x["tv_test"] = False
+            s["served"] = {"7": {"tv_test": True, "lang": "tr"}}
+            st.save(s)
+            s = st.load()
+        self.assertEqual(s["served"], {"7": {"lang": "tr"}})
+        self.assertNotIn("tv_test", {**s["settings"], **s["toy_settings"]})
         self.toy(s, 3, holiday_ranges=[{"2026-01-01": 0, "2026-01-02": 0}])  # not a pair: dropped, no KeyError
         self.assertEqual(s["settings"]["holiday_ranges"], [])
         today = P.date.today().isoformat()  # (the weekly table shows the last seven days)
@@ -358,11 +371,6 @@ class Sync(unittest.TestCase):
                          (True, False, False))
         self.assertEqual(patch["holiday_ranges"], [["2026-12-24", "2027-01-02"]])
         self.assertTrue(P.page_change(s, patch))
-        tv = P.form_patch({"_tab": ["tv"], "tv_test": ["on"]}, s)
-        self.assertTrue(tv["tv_test"])
-        self.assertRegex(tv["tv_test_since"], r"^\d{4}-\d{2}-\d{2}$")
-        P.page_change(s, tv)
-        self.assertIn("kendiliğinden kapanır", P.tab_tv({"tv": Path("/nonexistent")}, s))
 
     def test_login_rate_limit(self):
         a = P.Auth("123456")
@@ -393,7 +401,7 @@ class Server(unittest.TestCase):
         d = Path(cls.tmp.name)
         L.PERSONAL = d / "personal.json"
         L.PERSONAL.write_text(json.dumps({"name": "Test", "listener": "x.local:0",
-                                          "journal_dir": str(d / "j"), "tv_dir": str(d / "tv")}))
+                                          "journal_dir": str(d / "j")}))
         L.setup()
         L.setup()  # idempotent
         cfg = json.loads(L.PERSONAL.read_text())
@@ -459,7 +467,7 @@ class Server(unittest.TestCase):
         self.assertEqual(self.raw("GET", "/")[:2], (303, "/login"))
         self.assertEqual(self.raw("POST", "/login", b"pin=000000x")[0], 401)
         sid = self.login()
-        for tab in ("rutinler", "gunluk", "tv", "oyuncak"):
+        for tab in ("rutinler", "gunluk", "oyuncak"):
             st, _, body, _ = self.raw("GET", f"/?t={tab}", Cookie=sid)
             self.assertEqual(st, 200, tab)
             self.assertIn("Unicorn Pet", body.decode())
@@ -585,27 +593,6 @@ class Server(unittest.TestCase):
         self.assertEqual(P.journal_entries(j)[0][1][0][3], "2026-11-13_190507-1.wav")
         self.assertTrue(P.journal_delete(j, "2026-11-13_190507-1.wav"))
         self.assertEqual(P.journal_entries(j), [], "an empty day's file goes too")
-
-    def test_tv(self):
-        st, res = self.call("/v1/tv-sample", wav_bytes(tone(5, -25, total=5)), X_Recorded_At="2026-11-13T20:00:00")
-        self.assertEqual(st, 200)
-        self.assertIn(res["guess"], ("tv", "not_tv"))
-        meta = json.loads((L.Handler.cfg["tv"] / "2026-11-13_200000.json").read_text())
-        self.assertIsNone(meta["label"])
-        st, _, page, _ = self.raw("GET", "/tv", host="localhost")  # on the Mac itself: no login
-        self.assertEqual(st, 200)
-        self.assertIn("2026-11-13_200000", page.decode())
-        # from the LAN, or a DNS-rebinding page under another name: login first
-        self.assertEqual(self.raw("GET", "/tv", host="evil.example")[:2], (303, "/login"))
-        self.assertEqual(self.raw("GET", "/tv/audio/2026-11-13_200000.wav", host="evil.example")[0], 401)
-        lab = json.dumps({"name": "2026-11-13_200000", "label": "tv"}).encode()
-        self.assertEqual(self.raw("POST", "/tv/label", lab, host="localhost")[0], 200)
-        self.assertEqual(self.raw("POST", "/tv/label", lab, host="evil.example")[0], 401)
-        bad = json.dumps({"name": "../personal", "label": "tv"}).encode()
-        self.assertEqual(self.raw("POST", "/tv/label", bad, host="localhost")[0], 400)
-        n, acc, c = P.tv_stats(P.tv_samples(L.Handler.cfg["tv"]))
-        self.assertEqual(n, 1)
-        self.assertEqual(c[meta["guess"], "tv"], 1)
 
 
 class HolidayCap(unittest.TestCase):
@@ -1027,8 +1014,16 @@ class FamilyPage(unittest.TestCase):
         st, _, body = self.req("GET", "/api/settings", cookie=ck)
         self.assertEqual(st, 200)
         d = json.loads(body)
-        self.assertEqual(set(d["settings"]), set(F.SETTINGS))
-        self.assertNotIn("tv_test", d["settings"])                 # the TV test stays on the home page
+        self.assertEqual(set(d["settings"]), set(F.SETTINGS) - set(P.TOY_FIRST), "those once the toy told them")
+        with self.store.lock:              # her week: marks only, never what she said
+            s = self.store.load()
+            today = L.datetime.now().date().isoformat()
+            s["days"][today] = {"stars": 1, "answers": [{"q": "TEETH_AM", "a": "yes", "t": "07:10"}, {"q": "HAPPY", "a": "said", "t": "19:01"},
+                                                        {"q": "HAIR", "a": "<weird>", "t": "07:20"}, {"q": "C1", "a": "yes", "t": "08:00"}]}
+            self.store.save(s)
+        week = json.loads(self.req("GET", "/api/settings", cookie=ck)[2])["week"]
+        self.assertEqual((len(week["days"]), week["days"][0]), (7, {"date": today, "stars": 1, "answers": {
+            "TEETH_AM": ["✓", "07:10"], "HAPPY": ["✓", "19:01"], "HAIR": ["?", "07:20"]}}))
         rev = self.store.load()["rev"]
         self.assertEqual(self.req("POST", "/api/settings", {"bedtime": "20:15", "volume": 1}, cookie=ck)[0], 200)
         st = self.store.load()

@@ -3,10 +3,9 @@
 voice, not a child) -> 16 kHz mono WAV -> POST, with latency and accuracy. macOS only.
 
     python3 server/e2e.py [--model path/to/ggml-x.bin]
-    "~/Library/Application Support/unicorn-listener/venv/bin/python" server/e2e.py   # with the YAMNet TV guess
 
-It starts its own listener on a throwaway config (temp token, temp journal/TV dirs, port 18765), so the
-real token, journal and TV samples are never touched.
+It starts its own listener on a throwaway config (temp token, a temp journal dir, port 18765), so the
+real token and journal are never touched.
 """
 import json
 import os
@@ -68,7 +67,7 @@ def main():
         d = Path(d)
         token = secrets.token_urlsafe(24)
         (d / "personal.json").write_text(json.dumps({"name": "Test", "token": token, "listener": f"localhost:{PORT}",
-                                                     "journal_dir": str(d / "j"), "tv_dir": str(d / "tv")}))
+                                                     "journal_dir": str(d / "j")}))
         env = {**os.environ, "UNICORN_PERSONAL": str(d / "personal.json"), "UNICORN_WHISPER_PORT": str(PORT + 1)}
         if model:
             env["UNICORN_WHISPER_MODEL"] = model
@@ -96,10 +95,6 @@ def main():
                   f"max {max(lat['speech']):.2f} s; silence median {statistics.median(lat['silent']):.3f} s")
             journal = sorted((d / "j").glob("*"))
             print("journal:", [p.name for p in journal])
-            for text in ("Bu akşam haberlerde yağmurlu bir hafta sonu bekleniyor, sıcaklıklar düşüyor ve "
-                         "rüzgâr kuvvetleniyor.", "Evet", None):
-                res, s = post("/v1/tv-sample", clip(text, str(d / "tv.wav"), 5.0), token)
-                print(f"tv-sample {text and text[:24] or '(silence)'!s:26} -> {res} in {s:.2f} s")
         finally:
             srv.terminate()
             srv.wait()

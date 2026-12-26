@@ -2,7 +2,7 @@
 
   python tools/bench.py info                 one command, its reply
   python tools/bench.py shot out.png         the framebuffer as a PNG (what the panel is sent)
-  python tools/bench.py mic 2 out.wav        a recording (0 yes/no, 1 open, 2 level, 3 five raw seconds) as a WAV
+  python tools/bench.py mic 0 out.wav        a recording (0 yes/no, 1 open) as a WAV
   python tools/bench.py run script.txt DIR   one command per line; every "shot" lands in DIR as NN.png
 
 Needs pyserial (PlatformIO's Python has it: ~/.platformio/penv/bin/python).

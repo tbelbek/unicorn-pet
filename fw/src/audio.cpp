@@ -1,5 +1,5 @@
 // The core's melodies (square wave) and her voice (Opus packs) -> I2S -> ES8311 -> speaker amp; and the
-// microphone back the other way for her routine questions and TV test mode.
+// microphone back the other way for her routine questions.
 // Codec and I2S setup follow Waveshare's 15_ES8311 example for this board (which also echoes the mic).
 #include <Arduino.h>
 #include <ESP_I2S.h>
@@ -135,8 +135,7 @@ static bool speak(const Cue& c) {
 
 // ---- listening ----------------------------------------------------------------------------------
 
-// A request (up::LK_*, -1 = none) waits in `pending` while a capture runs in `active`: a question that becomes
-// due during a TV level check is recorded right after it, never dropped.
+// A request (up::LK_*, -1 = none) waits in `pending` while a capture runs in `active`.
 static std::atomic<int> pending{-1};
 static volatile int active = -1;
 static volatile bool cancelled, started, heard_ready;
@@ -164,54 +163,37 @@ static int mic_frame(int16_t* out) {
     return n ? (int)sqrtf((float)sum / n) : 0;
 }
 
-static int db_of(float rms) { return rms < 1 ? -90 : (int)lroundf(20.0f * log10f(rms / 32768.0f)); }
-
 static void record(int kind) {
     int16_t* pcm = (int16_t*)(rec + 44);
-    int16_t frame[FRAME];
     i2s_channel_enable(i2s.rxChan());      // the microphone's half of I2S only while listening
-    for (int k = 0; k < SETTLE_FRAMES && !cancelled; k++) mic_frame(frame);   // the ADC settling: thrown away
+    for (int k = 0; k < SETTLE_FRAMES && !cancelled; k++) mic_frame(pcm);   // the ADC settling: thrown away
     // 100 ms of the room, straight after her question. Kept as the first frames of the recording (the ring
-    // before speech, the start of a TV sample): a child who answers at once speaks into them, and throwing them
+    // before speech): a child who answers at once speaks into them, and throwing them
     // away cut the start of her "evet" (Whisper then heard "tı tı tı", or nothing at all: seen on the board).
     int room[VAD_ROOM_FRAMES];
-    for (int k = 0; k < VAD_ROOM_FRAMES; k++) room[k] = mic_frame(kind == up::LK_LEVEL ? frame : pcm + k * FRAME);
-    if (kind <= up::LK_OPEN) started = true;   // the ear shows for her question's own recording only
-    Heard h = {kind, false, -90, 0, rec, 44};
-    uint32_t n = kind == up::LK_LEVEL ? 0 : VAD_ROOM_FRAMES * FRAME;
-    if (kind == up::LK_LEVEL) {            // about a second: the level, and how much of it was loud
-        float sum = 0;
-        int loud = 0;
-        for (int k = 0; k < 50 && !cancelled; k++) {
-            int r = mic_frame(frame);
-            sum += (float)r * r;
-            loud += db_of(r) >= up::TV_LEVEL_DB;
-        }
-        h.db = db_of(sqrtf(sum / 50));
-        h.loud_pct = loud * 2;
-    } else if (kind == up::LK_TV) {        // five seconds, as they are
-        for (int k = VAD_ROOM_FRAMES; k < 250 && !cancelled; k++) { mic_frame(pcm + n); n += FRAME; }
-        h.speech = true;
-    } else {                               // her question's answer: wait for speech, stop after a pause
-        Vad v = vad_begin(room);           // from the first frame on, her answer counts as speech
-        for (int k = 0; k < VAD_ROOM_FRAMES && !h.speech; k++)   // already answering in the room frames: they
-            h.speech = vad_step(v, room[k]) == VAD_START;         // stay, in order, as the start (n < PREROLL)
-        while (!cancelled) {
-            int16_t* at = h.speech ? pcm + n : pcm + (n % PREROLL);   // before speech: a 300 ms ring
-            int step = vad_step(v, mic_frame(at));
-            n += FRAME;
-            if (step == VAD_END) break;    // a pause after speech, or nothing said
-            if (step == VAD_START) {       // speech: the ring, in order, becomes the start
-                int keep = n < (uint32_t)PREROLL ? n : PREROLL, head = n % PREROLL;
-                static int16_t tmp[PREROLL];
-                for (int i = 0; i < keep; i++) tmp[i] = pcm[(head + PREROLL - keep + i) % PREROLL];
-                memcpy(pcm, tmp, keep * 2);
-                n = keep;
-                h.speech = true;
-            } else if (h.speech && n + FRAME > (uint32_t)REC_SAMPLES) break;
-        }
-        if (!h.speech) n = 0;
+    for (int k = 0; k < VAD_ROOM_FRAMES; k++) room[k] = mic_frame(pcm + k * FRAME);
+    started = true;                        // the ear shows
+    Heard h = {kind, false, rec, 44};
+    uint32_t n = VAD_ROOM_FRAMES * FRAME;
+    // her answer: wait for speech, stop after a pause
+    Vad v = vad_begin(room);           // from the first frame on, her answer counts as speech
+    for (int k = 0; k < VAD_ROOM_FRAMES && !h.speech; k++)   // already answering in the room frames: they
+        h.speech = vad_step(v, room[k]) == VAD_START;         // stay, in order, as the start (n < PREROLL)
+    while (!cancelled) {
+        int16_t* at = h.speech ? pcm + n : pcm + (n % PREROLL);   // before speech: a 300 ms ring
+        int step = vad_step(v, mic_frame(at));
+        n += FRAME;
+        if (step == VAD_END) break;    // a pause after speech, or nothing said
+        if (step == VAD_START) {       // speech: the ring, in order, becomes the start
+            int keep = n < (uint32_t)PREROLL ? n : PREROLL, head = n % PREROLL;
+            static int16_t tmp[PREROLL];
+            for (int i = 0; i < keep; i++) tmp[i] = pcm[(head + PREROLL - keep + i) % PREROLL];
+            memcpy(pcm, tmp, keep * 2);
+            n = keep;
+            h.speech = true;
+        } else if (h.speech && n + FRAME > (uint32_t)REC_SAMPLES) break;
     }
+    if (!h.speech) n = 0;
     i2s_channel_disable(i2s.rxChan());
     wav_header(rec, n);
     h.len = 44 + n * 2;

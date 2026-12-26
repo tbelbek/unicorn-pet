@@ -198,10 +198,21 @@ $("sendphoto").addEventListener("click", async () => {
   $("sendphoto").disabled = false;
 });
 
-// -- settings: the parent page's Oyuncak and Rutinler (its Günlük and TV stay at home)
+// -- settings: the parent page's Oyuncak and Rutinler (its Günlük and phones stay at home)
 const el = (tag, props) => Object.assign(document.createElement(tag), props);
 const FIELDS = ["lang", "zone", "volume", "brightness", "play_min", "break_min", "kid_bday", "wake_weekday", "wake_weekend", "bedtime"];
 const CHECKS = ["calm", "shake", "routines", "holiday"];
+function drawWeek(w) {
+  const days = w.days, tr = (cells) => { const r = el("tr", {}); r.append(...cells); return r; };
+  const th = (text) => el("th", { textContent: text });
+  $("week").replaceChildren(tr([th(""), ...days.map((d) => th(d.date.slice(8) + "." + d.date.slice(5, 7)))]),
+    ...w.rows.map(([k, label]) => tr([th(label), ...days.map((d) => {
+      const a = d.answers[k], td = el("td", { textContent: a ? a[0] : "" });
+      if (a) td.append(el("small", { textContent: a[1] }));
+      return td;
+    })])),
+    tr([th("Yıldız"), ...days.map((d) => el("td", { textContent: d.stars === null ? "" : "★" + d.stars }))]));
+}
 function closeSettings() { $("settings").hidden = true; $("app").hidden = false; $("gear").hidden = false; }
 $("back").addEventListener("click", (e) => { e.preventDefault(); closeSettings(); });
 $("gear").addEventListener("click", async () => {
@@ -210,12 +221,28 @@ $("gear").addEventListener("click", async () => {
   const f = $("setform").elements, s = d.settings;
   f.lang.replaceChildren(...d.langs.map((l) => new Option(l.toUpperCase(), l)));
   f.zone.replaceChildren(new Option("Otomatik (internetten)", ""), ...d.zones.map(([z, name]) => new Option(name, z)));
+  f.lamp_min.replaceChildren(...d.lamp.map(([m, name]) => new Option(name, m)));
+  for (const k of ["bedtime_on", "lamp_min", "her_bday"]) {   // only once the toy has told them (an egg has no birthday)
+    f[k].disabled = s[k] === undefined || s[k] === "";
+    f[k].closest("label").hidden = f[k].disabled;
+  }
+  f.bedtime_on.checked = s.bedtime_on; f.lamp_min.value = s.lamp_min; f.her_bday.value = s.her_bday || "";
   for (const k of FIELDS) f[k].value = s[k];
   for (const k of CHECKS) f[k].checked = s[k];
   $("questions").replaceChildren(...d.questions.map(([k, label]) => {
     const row = el("label", { className: "row", textContent: label });
     row.append(el("input", { type: "checkbox", checked: s.questions[k] !== false }));
     row.lastChild.dataset.q = k;
+    return row;
+  }));
+  drawWeek(d.week);
+  const t = d.toy, known = (v) => v !== null && v !== undefined;
+  $("status").replaceChildren(...[
+    ["Son görülme", ago(d.seen)], ["Pil", known(t.battery) && t.battery >= 0 ? "%" + t.battery : "—"],
+    ["Şarjda", known(t.plugged) ? (t.plugged ? "evet" : "hayır") : "—"], ["Yazılım sürümü", known(t.fw) ? t.fw : "—"],
+    ["“Annemi babamı seviyorum”", known(t.love) ? t.love + " kez" : "—"]].map(([name, v]) => {
+    const row = el("div", { className: "row" });
+    row.append(el("span", { textContent: name }), el("span", { textContent: v }));
     return row;
   }));
   const rs = s.holiday_ranges.slice();
@@ -243,6 +270,9 @@ $("setform").addEventListener("submit", async (e) => {
     [...$("questions").querySelectorAll("input")].map((c) => [c.dataset.q, c.checked])) };
   for (const k of FIELDS) patch[k] = ["volume", "brightness", "play_min", "break_min"].includes(k) ? Number(f[k].value) : f[k].value;
   for (const k of CHECKS) patch[k] = f[k].checked;
+  if (!f.bedtime_on.disabled) patch.bedtime_on = f.bedtime_on.checked;
+  if (!f.lamp_min.disabled) patch.lamp_min = Number(f.lamp_min.value);
+  if (!f.her_bday.disabled && f.her_bday.value) patch.her_bday = f.her_bday.value;
   try {
     await post("/api/settings", patch);
     flash("Kaydedildi ✓ Oyuncak bir sonraki bağlanışında alır.");
@@ -306,10 +336,6 @@ $("customform").addEventListener("submit", async (e) => {
 });
 
 // The toy's WiFi networks: as it last reported them, and the changes still on their way to it.
-function ago(t) {
-  const m = Math.round((Date.now() / 1000 - t) / 60);
-  return m < 2 ? "az önce" : m < 120 ? m + " dk önce" : Math.round(m / 60) + " saat önce";
-}
 function drawWifi(d) {
   $("wifi").hidden = !d.known;               // an older toy reports none: nothing to change from here
   if (!d.known) return;

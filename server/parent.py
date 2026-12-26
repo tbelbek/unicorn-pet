@@ -41,12 +41,15 @@ ZONES = {
 }
 DEFAULTS = {  # the toy's own defaults (core/unicorn.h); its first report replaces whatever differs
     "routines": True, "questions": {k: True for k in QKEYS}, "wake_weekday": "07:00", "wake_weekend": "08:00",
-    "bedtime": "19:30", "holiday": False, "holiday_ranges": [], "tv_test": False, "tv_test_since": "",
+    "bedtime": "19:30", "holiday": False, "holiday_ranges": [],
     "lang": "tr", "volume": 0, "brightness": 180, "play_min": 10, "break_min": 30, "calm": False, "shake": True,
     "kid_bday": "",  # the child's birthday (YYYY-MM-DD): a party on the toy that day; kept here only, never in the repo
     "zone": "",  # a ZONES name for the toy's clock, "" = automatic (from its internet connection); page only
 }
-TV_TEST_DAYS = 7
+# Settings without a default here: known (and shown) once the toy has reported them, so an older state file or an older
+# firmware never has a guess sent over the toy's own value.
+TOY_FIRST = ("bedtime_on", "lamp_min", "her_bday")   # her_bday: the unicorn's own, "" while she is an egg
+LAMP = {10: "10 dk", 20: "20 dk", 30: "30 dk", 0: "Kapalı"}
 REV_MAX = 2**32 - 1  # the toy keeps rev as a uint32 (and refuses a config with a bigger one)
 _TIME = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
@@ -64,8 +67,12 @@ def _is_date(v):
 # ---------------------------------------------------------------- settings + sync
 
 def _valid(k, v):
-    if k in ("routines", "holiday", "tv_test", "calm", "shake"):
+    if k in ("routines", "holiday", "calm", "shake", "bedtime_on"):
         return isinstance(v, bool)
+    if k == "lamp_min":
+        return type(v) is int and v in LAMP
+    if k == "her_bday":   # she cannot be born tomorrow (a day of slack: the toy may be in another time zone)
+        return v == "" or _is_date(v) and "2001" <= v <= (date.today() + timedelta(days=1)).isoformat()
     if k in ("wake_weekday", "wake_weekend", "bedtime"):
         return isinstance(v, str) and bool(_TIME.fullmatch(v))
     if k == "questions":
@@ -77,7 +84,7 @@ def _valid(k, v):
                 and date.fromisoformat(r[0]) <= date.fromisoformat(r[1]) for r in v)
         except (TypeError, ValueError):
             return False
-    if k in ("tv_test_since", "kid_bday"):
+    if k == "kid_bday":
         return v == "" or _is_date(v)
     if k == "zone":
         return isinstance(v, str) and (v == "" or v in ZONES)
@@ -191,6 +198,8 @@ class Store:
             s = {**new_state(), **json.loads(self.path.read_text())}
             for k in ("settings", "toy_settings"):   # a file from before the setting; the toy never reports it
                 s[k].setdefault("zone", "")
+            for d in (s["settings"], s["toy_settings"], *s["served"].values()):   # the TV test, removed
+                d.pop("tv_test", None), d.pop("tv_test_since", None)
             if type(s["rev"]) is not int or not 0 <= s["rev"] <= REV_MAX:  # (an older server took any rev)
                 last = s["toy"].get("rev")
                 s["rev"] = ((last if type(last) is int and 0 <= last <= REV_MAX else 0) + 1) & REV_MAX
@@ -243,7 +252,7 @@ class Auth:
             self.sessions.pop(sid, None)
 
 
-# ---------------------------------------------------------------- journal + TV data
+# ---------------------------------------------------------------- journal
 
 JOURNAL_WAV = re.compile(r"\d{4}-\d{2}-\d{2}_\d{6}(-\d+)?\.wav")
 
@@ -283,25 +292,6 @@ def journal_delete(folder, wav):
     return True
 
 
-def tv_samples(folder):
-    out = []
-    for j in sorted(Path(folder).glob("*.json"), reverse=True):
-        try:
-            out.append((j.stem, json.loads(j.read_text())))
-        except (OSError, ValueError):
-            pass
-    return out
-
-
-def tv_stats(samples):
-    c = {(g, l): 0 for g in ("tv", "not_tv") for l in ("tv", "not_tv")}
-    for _, d in samples:
-        if d.get("label") in ("tv", "not_tv") and d.get("guess") in ("tv", "not_tv"):
-            c[d["guess"], d["label"]] += 1
-    n = sum(c.values())
-    return n, (c["tv", "tv"] + c["not_tv", "not_tv"]) / n if n else None, c
-
-
 # ---------------------------------------------------------------- pages
 
 E = html.escape
@@ -320,7 +310,7 @@ border-radius:8px;padding:9px 16px;margin-top:8px}button.alt{background:var(--ca
 button.on{outline:2px solid var(--fg)}.mut{color:var(--mut);font-size:14px}.wrap{overflow-x:auto}
 table{border-collapse:collapse;width:100%;font-size:14px}td,th{padding:6px;border-bottom:1px solid var(--line);text-align:left}
 audio{width:100%;max-width:280px;height:36px}.note{border-left:3px solid var(--acc);padding:6px 10px;margin:8px 0}"""
-TABS = [("rutinler", "Rutinler"), ("gunluk", "Günlük"), ("tv", "TV"), ("oyuncak", "Oyuncak")]
+TABS = [("rutinler", "Rutinler"), ("gunluk", "Günlük"), ("oyuncak", "Oyuncak")]
 ANSWER_TR = {"yes": "evet", "no": "hayır", "unclear": "?", "silent": "—", "tap_yes": "✔", "tap_no": "✖"}
 
 
@@ -350,7 +340,7 @@ def _pending(state):
     if state["toy"].get("rev") == state["rev"]:
         return ""
     return (f'<p class="note">Değişiklikler oyuncak bir sonraki bağlandığında ona ulaşır ({E(_seen(state))}). '
-            f'Oyuncak cevaplarda, saat eşitlemede ve TV örneklerinde bağlanır; bu birkaç saat sürebilir.</p>')
+            f'Oyuncak cevaplarda ve saat eşitlemede bağlanır; bu birkaç saat sürebilir.</p>')
 
 
 def _check(name, on, text):
@@ -384,13 +374,17 @@ def tab_rutinler(state):
         stars = "★" * min(day["stars"], len(QKEYS)) if day.get("stars") else ("" if day.get("stars") is None else "0")
         rows += (f"<tr><td>{date.fromisoformat(d):%d.%m}</td>" + "".join(
             f"<td>{cell.get(k, '')}</td>" for k in TABLE_KEYS) + f"<td>{stars}</td></tr>")
+    sleep = (_check("bedtime_on", s["bedtime_on"], "Yatma saati açık (gece uyur)") if "bedtime_on" in s else "") + (
+        '<label>Gece lambası <select name="lamp_min">' + "".join(
+            f'<option value="{m}" {"selected" if m == s["lamp_min"] else ""}>{n}</option>' for m, n in LAMP.items())
+        + "</select></label>" if "lamp_min" in s else "")
     return f'''{_pending(state)}<form method="post" action="/settings"><input type="hidden" name="_tab" value="rutinler">
 <div class="card">{_check("routines", s["routines"], "Rutin soruları açık")}</div>
 <h2>Sorular</h2><div class="card">{qs}</div>
 <h2>Saatler</h2><div class="card">
 <label>Hafta içi uyanma <input type="time" name="wake_weekday" value="{E(s["wake_weekday"])}"></label>
 <label>Hafta sonu uyanma <input type="time" name="wake_weekend" value="{E(s["wake_weekend"])}"></label>
-<label>Yatma saati <input type="time" name="bedtime" value="{E(s["bedtime"])}"></label></div>
+<label>Yatma saati <input type="time" name="bedtime" value="{E(s["bedtime"])}"></label>{sleep}</div>
 <h2>Tatil</h2><div class="card">{_check("holiday", s["holiday"], "Tatil modu (okul soruları sorulmaz)")}
 <p class="mut">Tatil aralıkları, satır başına bir tane (en fazla {HOL_MAX}): <code>2026-12-24 2027-01-02</code></p>
 <textarea name="holiday_ranges" rows="3">{E(ranges)}</textarea></div>
@@ -410,48 +404,6 @@ def tab_gunluk(cfg):
                       f'<button class="alt">Sil</button></form>') if wav else ""
             out.append(f'<div class="card"><b>{E(when)}</b> <span class="mut">{E(q)}</span><p>{E(text)}</p>{player}</div>')
     return "".join(out) or '<p class="mut">Henüz kayıt yok.</p>'
-
-
-def _pct(v):
-    return f"{v:.0%}" if type(v) in (int, float) else "?"
-
-
-def tab_tv(cfg, state):
-    s = state["settings"]
-    since = s.get("tv_test_since") or ""
-    since = since if _is_date(since) else ""  # (a state file from before dates were checked)
-    if s["tv_test"]:
-        end = (f", {date.fromisoformat(since) + timedelta(days=TV_TEST_DAYS):%d.%m.%Y} tarihinde kendiliğinden kapanır"
-               if since else f", açıldıktan {TV_TEST_DAYS} gün sonra kendiliğinden kapanır")
-        status = (f"Açık" + (f" ({date.fromisoformat(since):%d.%m.%Y} tarihinden beri)" if since else "") + end + ".")
-        button = '<input type="hidden" name="tv_test" value="off"><button class="alt">Test modunu kapat</button>'
-    else:
-        status = "Kapalı" + (f" (son açılış {date.fromisoformat(since):%d.%m.%Y})" if since else "") + "."
-        button = (f'<input type="hidden" name="tv_test" value="on"><button>Test modunu aç ({TV_TEST_DAYS} gün)</button>')
-    samples = tv_samples(cfg["tv"])
-    n, acc, c = tv_stats(samples)
-    rows = []
-    for name, d in samples:
-        lab = d.get("label")
-        rows.append(
-            f'<tr data-name="{E(name)}"><td>{E(name.replace("_", " "))}<br>'
-            f'<audio controls preload="none" src="/tv/audio/{E(name)}.wav"></audio></td>'
-            f'<td>{"TV" if d.get("guess") == "tv" else "normal"} {E(_pct(d.get("confidence")))}'
-            f'<div class="mut">{E(", ".join(f"{a} {b:.2f}" for a, b in d.get("why", {}).get("top", [])))}</div></td><td>'
-            + "".join(f'<button class="alt {"on" if lab == v else ""}" onclick="lab(this,\'{v}\')">{t}</button> '
-                      for v, t in (("tv", "TV"), ("not_tv", "normal"))) + "</td></tr>")
-    accuracy = f"{acc:.0%} ({n} etiketli örnek)" if n else "henüz etiket yok"
-    return f'''{_pending(state)}<div class="card"><p>TV test modu: <b>{E(status)}</b></p>
-<p class="mut">Test modunda oyuncak dakikada bir 1 saniye dinler; sürekli ses duyarsa 5 saniyelik bir örnek gönderir
-(saatte en çok 6). Örnekleri dinleyip TV mi normal mi olduğunu işaretleyin.</p>
-<form method="post" action="/settings"><input type="hidden" name="_tab" value="tv">{button}</form></div>
-<h2>Doğruluk: {E(accuracy)}</h2>
-<p class="mut">Tahmin TV → gerçekte TV {c["tv", "tv"]}, normal {c["tv", "not_tv"]}. Tahmin normal → gerçekte normal
-{c["not_tv", "not_tv"]}, TV {c["not_tv", "tv"]}.</p>
-<div class="wrap"><table><tr><th>örnek</th><th>tahmin</th><th>sizin etiketiniz</th></tr>{"".join(rows)}</table></div>
-<script>async function lab(b,label){{const name=b.closest('tr').dataset.name;
-const r=await fetch('/tv/label',{{method:'POST',headers:{{'Content-Type':'application/json'}},body:JSON.stringify({{name,label}})}});
-if(r.ok)location.reload();else alert('Kaydedilemedi: '+r.status)}}</script>'''
 
 
 def _voice_card(state, pair):
@@ -491,6 +443,8 @@ def tab_oyuncak(state, pair=None):
             ("Yazılım sürümü", t.get("fw", "—")),
             ("Güncelleme", f"sürüm {t['update']} hazır (oyuncağın ayarlarından kurulur)" if t.get("update") else "yok"),
             ("“Annemi babamı seviyorum”", f"{t['love']} kez" if type(t.get("love")) is int else "—")]
+    her = (f'<label>Unicornun doğum günü <input type="date" name="her_bday" value="{E(s["her_bday"])}" required></label>'
+           if s.get("her_bday") else "")
     return (f'''{_pending(state)}<form method="post" action="/settings"><input type="hidden" name="_tab" value="oyuncak">
 <div class="card"><label>Dil <select name="lang">{lang}</select></label>
 <label>Konum (saat için) <select name="zone">{zone}</select></label>
@@ -499,7 +453,7 @@ def tab_oyuncak(state, pair=None):
 <label>Oyun süresi (dk) <input type="number" name="play_min" min="1" max="240" value="{E(str(s["play_min"]))}"></label>
 <label>Mola (dk) <input type="number" name="break_min" min="1" max="240" value="{E(str(s["break_min"]))}"></label>
 <label>Çocuğun doğum günü <input type="date" name="kid_bday" value="{E(s.get("kid_bday", ""))}"></label>
-{_check("calm", s["calm"], "Sakin mod")}{_check("shake", s["shake"], "Sallama")}</div><button>Kaydet</button></form>
+{her}{_check("calm", s["calm"], "Sakin mod")}{_check("shake", s["shake"], "Sallama")}</div><button>Kaydet</button></form>
 <h2>Durum</h2><div class="card">{"".join(f"<label>{k} <span>{E(str(v))}</span></label>" for k, v in info)}</div>'''
             + (_voice_card(state, pair) if pair is not None else ""))
 
@@ -510,7 +464,13 @@ def form_patch(form, state):
     tab, on = f.get("_tab"), lambda k: k in f
     if tab == "rutinler":
         ranges = [ln.split() for ln in f.get("holiday_ranges", "").replace(",", " ").splitlines() if ln.strip()]
-        return {"routines": on("routines"), "questions": {k: on(f"q_{k}") for k in QKEYS},
+        try:
+            lamp = {"lamp_min": int(f["lamp_min"])} if on("lamp_min") else {}
+        except ValueError:
+            raise ValueError("sayı bekleniyordu")
+        if "bedtime_on" in state["settings"]:   # (an unticked box sends nothing)
+            lamp["bedtime_on"] = on("bedtime_on")
+        return {**lamp, "routines": on("routines"), "questions": {k: on(f"q_{k}") for k in QKEYS},
                 "wake_weekday": f.get("wake_weekday", ""), "wake_weekend": f.get("wake_weekend", ""),
                 "bedtime": f.get("bedtime", ""), "holiday": on("holiday"), "holiday_ranges": ranges}
     if tab == "oyuncak":
@@ -520,9 +480,5 @@ def form_patch(form, state):
             raise ValueError("sayı bekleniyordu")
         return {"lang": f.get("lang", ""), **nums, "calm": on("calm"), "shake": on("shake"),
                 "zone": f.get("zone", ""),
-                "kid_bday": f.get("kid_bday", "")}  # empty clears it (sent as "", not left out)
-    if tab == "tv":
-        if f.get("tv_test") == "on":
-            return {"tv_test": True, "tv_test_since": date.today().isoformat()}
-        return {"tv_test": False}
+                "kid_bday": f.get("kid_bday", ""), **({"her_bday": f["her_bday"]} if f.get("her_bday") else {})}  # empty clears it (sent as "", not left out)
     raise ValueError("form")

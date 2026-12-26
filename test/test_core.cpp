@@ -4026,7 +4026,7 @@ TEST(save_v8_loads_with_the_bath_question_slotted_in) {
     v.version = 8;
     v.old_r_asked = 1 << 0 | 1 << 11;             // TEETH_AM and HAPPY asked
     v.old_r_done = 1 << 0 | 1 << 11 | 1 << 12;    // ... done, and the hello said
-    v.old_q_off = 1 << 3 | 1 << 11;               // SCHOOL_CLOTHES and HAPPY switched off
+    v.cfg_dirty_hi = 1 << 3 | 1 << 11;               // SCHOOL_CLOTHES and HAPPY switched off
     v.r_ans[0] = (u16)(ANS_YES << 11 | 420); v.r_ans[11] = (u16)(ANS_SAID << 11 | 1150);
     u32 c = 2166136261u;
     for (u32 i = 0; i < SAVE_V8_SIZE - 4; i++) c = (c ^ ((u8*)&v)[i]) * 16777619u;
@@ -4093,7 +4093,7 @@ TEST(save_v9_loads_into_v10) {
     v.version = 9;
     v.old_r_asked = 1 << Q_TEETH_AM | 1 << Q_BATH | 1 << Q_HAPPY;
     v.old_r_done = 1 << Q_TEETH_AM | 1 << Q_HAPPY | 1 << 13;
-    v.old_q_off = 1 << Q_WATER | 1 << Q_BATH;
+    v.cfg_dirty_hi = 1 << Q_WATER | 1 << Q_BATH;
     v.r_ans_bath = (u16)(ANS_YES << 11 | 600);
     u32 c = 2166136261u;
     for (u32 i = 0; i < SAVE_V9_SIZE - 4; i++) c = (c ^ ((u8*)&v)[i]) * 16777619u;
@@ -4442,12 +4442,12 @@ TEST(settings_sync_with_the_parent_page) {
     EQ(mine.v[K_BRIGHTNESS], 180);
     EQ(mine.v[K_PLAY_MIN], 10); EQ(mine.v[K_BREAK_MIN], 30); EQ(mine.v[K_SHAKE], 1);
     Settings page = mine;
-    page.v[K_LANG] = LANG_DE; page.v[K_VOLUME] = VOL_LOW; page.v[K_WAKE_WEEKEND] = 9 * 60; page.v[K_TV_TEST] = 1;
+    page.v[K_LANG] = LANG_DE; page.v[K_VOLUME] = VOL_LOW; page.v[K_WAKE_WEEKEND] = 9 * 60;
     page.v[K_QUESTIONS] = (u16)(mine.v[K_QUESTIONS] & ~(1 << Q_WATER));
     page.v[K_HOLIDAY_RANGES] = 1; page.hol[0][0] = 9800; page.hol[0][1] = 9805;
     g.apply_settings(5, page, (1 << K_COUNT) - 1);
-    EQ(g.s.lang, LANG_DE); EQ(g.volume(), VOL_LOW); EQ(g.s.wake_we10, 54); CHECK(g.tv_on());
-    EQ(g.s.tv_day, at(2026, 11, 3, 0, 0) / 86400); CHECK(g.s.q_off & 1 << Q_WATER); EQ(g.s.hol[0][1], 9805);
+    EQ(g.s.lang, LANG_DE); EQ(g.volume(), VOL_LOW); EQ(g.s.wake_we10, 54);
+    CHECK(g.s.q_off & 1 << Q_WATER); EQ(g.s.hol[0][1], 9805);
     EQ(g.s.cfg_rev, 5u); EQ(g.s.cfg_dirty, 0);
     page.v[K_LANG] = LANG_FR;
     g.apply_settings(5, page, (1 << K_COUNT) - 1);   // the same revision again: nothing new
@@ -4473,43 +4473,53 @@ TEST(settings_sync_with_the_parent_page) {
     EQ(m.v[K_LANG], mine.v[K_LANG]); EQ(m.v[K_CALM], 1);
 }
 
-TEST(tv_test_mode_listens_only_to_lasting_sound) {
+TEST(bedtime_switch_lamp_and_her_birthday_from_the_page) {
     Game g = hatched();
-    g.set_wall(at(2026, 11, 3, 10, 0));
-    g.input(IN_PARENT, 0, 0); g.set_page = PG_ROUTINE;
-    tap_set(g, 300, RT_TV);
-    CHECK(g.tv_on()); EQ(g.s.tv_day, at(2026, 11, 3, 0, 0) / 86400);
-    tap_set(g, 300, RT_BACK); tap_set(g, 300, SET_EXIT); EQ(g.scene, SC_HOME);
-    auto check_due = [&]() {                   // the next once-a-minute level check
-        for (int i = 0; i < 700; i++) {
-            u32 f = g.tick(100);
-            if ((f & F_LISTEN) && g.listen_req == LREQ_LISTEN) { int k = g.listen_kind; g.listen_req = LREQ_NONE; return k; }
-        }
-        return -1;
-    };
-    int sampled = 0, minute = 0, when[200];
-    auto level = [&](int db, int pct) {
-        EQ(check_due(), LK_LEVEL);
-        minute++;
-        g.level_result(db, pct);
-        if (g.listen_req == LREQ_LISTEN && g.listen_kind == LK_TV) { when[sampled++ % 200] = minute; g.listen_req = LREQ_NONE; }
-    };
-    level(-60, 0); level(-30, 90); EQ(sampled, 0);   // one loud minute: maybe a door
-    level(-30, 20); level(-30, 20); EQ(sampled, 0);   // loud but not sustained: a slam, a shout
-    level(-30, 90); EQ(sampled, 0);
-    level(-30, 90); EQ(sampled, 1);            // two in a row: a sample
-    for (int i = 0; i < 8; i++) level(-31, 90);
-    EQ(sampled, 1);                            // the same sound going on: not again for ten minutes
-    level(-15, 90); EQ(sampled, 2);            // it changed (much louder): a new sample
-    level(-60, 0); level(-30, 90); level(-30, 90); EQ(sampled, 3);   // quiet, then sound again
-    for (int i = 0; i < 40; i++) { level(-60, 0); level(-30 + (i % 2) * 20, 90); level(-30 + (i % 2) * 20, 90); }
-    CHECK(sampled > TV_PER_HOUR);              // a changing sound keeps being sampled...
-    for (int i = 0; i + TV_PER_HOUR < sampled && i + TV_PER_HOUR < 200; i++)
-        CHECK(when[i + TV_PER_HOUR] - when[i] >= 60);   // ...but never more than six in any hour
-    g.set_wall(at(2026, 11, 3, 21, 0));        // not at night
-    for (int i = 0; i < 1200; i++) { u32 f = g.tick(100); CHECK(!(f & F_LISTEN)); }
-    g.set_wall(at(2026, 11, 10, 10, 0)); g.tick(100);   // seven days on: it switched itself off
-    CHECK(!g.tv_on()); CHECK(g.s.cfg_dirty & 1 << K_TV_TEST);
+    u32 now = at(2026, 11, 3, 12, 0), today = now / 86400;
+    g.set_wall(now); g.tick(100);
+    const u32 ALL = (1u << K_COUNT) - 1;
+    g.settings_synced(g.sync_mark());
+    Settings page = g.settings();
+    EQ(page.v[K_BED_ON], 1); EQ(page.v[K_LAMP], 10); CHECK(page.v[K_HATCH_DAY] > 0);
+    static const u8 LAMP[4] = {LAMP_OFF, 0, 2, 3};
+    for (int i = 0; i < 4; i++) {
+        page.v[K_LAMP] = (u16)(i * 10); page.v[K_BED_ON] = (u16)(i & 1);
+        g.apply_settings(10 + i, page, ALL);
+        EQ(g.s.lamp, LAMP[i]); EQ(g.lamp_ms(), i * 600000u); EQ(g.settings().v[K_LAMP], i * 10);
+        EQ(!(g.s.opts & OPT_NO_BEDTIME), i & 1);
+    }
+    page.v[K_LAMP] = 15; g.apply_settings(20, page, ALL); EQ(g.s.lamp, 3);   // not a choice: ignored
+    page.v[K_LAMP] = 30;
+    page.v[K_HATCH_DAY] = (u16)(at(2024, 2, 29, 0, 0) / 86400);   // already past this year: no late party
+    g.apply_settings(21, page, ALL);
+    EQ(g.s.hatch_day, page.v[K_HATCH_DAY]); EQ(g.s.party_year, 26); CHECK(!(g.s.life_flags & LIFE_ADOPTED));
+    page.v[K_HATCH_DAY] = 0; g.apply_settings(22, page, ALL); CHECK(g.s.hatch_day != 0);   // none sent: kept
+    page.v[K_HATCH_DAY] = g.s.hatch_day;
+    g.input(IN_PARENT, 0, 0); g.set_page = PG_BED;   // on the toy: only that key is hers, saved across a power cut
+    tap_set(g, 300, BEDR_LAMP); EQ(g.s.lamp, LAMP_OFF);
+    EQ(g.sync_mark().dirty, 1u << K_LAMP);
+    u8 buf[SAVE_SIZE];
+    g.save(buf);
+    Game k; k.init(1); CHECK(k.load(buf, SAVE_SIZE));
+    EQ(k.sync_mark().dirty, 1u << K_LAMP);
+    k.set_wall(now);
+    page.v[K_LAMP] = 20; page.v[K_BED_ON] = 0; k.apply_settings(23, page, ALL);
+    EQ(k.s.lamp, LAMP_OFF); CHECK(k.s.opts & OPT_NO_BEDTIME);   // the toy's lamp, the page's switch
+    k.settings_synced(k.sync_mark()); EQ(k.sync_mark().dirty, 0u);
+    Game egg; egg.init(3); egg.set_wall(now);
+    page.v[K_HATCH_DAY] = (u16)today; egg.apply_settings(1, page, ALL); EQ(egg.s.hatch_day, 0);
+}
+
+TEST(a_save_from_the_tv_test_loads_without_it) {
+    Game g = hatched();
+    g.s.opts |= OPT_HOLIDAY | 32; g.s.old_tv_day = 9803; g.s.cfg_dirty = 1 << K_FREE7 | 1 << K_LANG;
+    u8 buf[SAVE_SIZE]; g.save(buf);
+    Game h; h.init(3); CHECK(h.load(buf, SAVE_SIZE));
+    CHECK(h.s.hatched); EQ(h.s.opts, OPT_HOLIDAY); EQ(h.s.old_tv_day, 0);
+    EQ(h.settings().v[K_FREE7], 0);
+    Settings page = h.settings();              // an old page config: the slot is never taken
+    page.v[K_FREE7] = 1; h.apply_settings(9, page, (1 << K_COUNT) - 1); EQ(h.s.opts, OPT_HOLIDAY);
+    h.settings_synced(h.sync_mark()); EQ(h.s.cfg_dirty, 0);   // its old mark goes with the next sync
 }
 
 TEST(radio_link_policy) {
@@ -4518,7 +4528,6 @@ TEST(radio_link_policy) {
     EQ(g.link(), LINK_NOW);                    // on battery: a sync at once after starting
     g.settings_synced(g.sync_mark());
     EQ(g.link(), LINK_OFF);                    // synced: radio off
-    EQ(g.link(true), LINK_NOW);                // a TV sample waiting to go out
     plug(g, true); EQ(g.link(), LINK_STAY);    // on USB power: kept up
     g.wifi_stage = WST_WAIT; EQ(g.link(), LINK_OFF);   // the WiFi setup owns the radio
     g.wifi_stage = WST_OFF; plug(g, false); EQ(g.link(), LINK_OFF);
@@ -4547,7 +4556,7 @@ TEST(radio_link_policy) {
     EQ(name_line(SFX_HATCH, V_HELLO), NL_HELLO); EQ(name_line(SFX_EAT, V_YUM), -1);
 }
 
-// Codex review of the daily routine (hunt 13): sync acknowledgements, minute precision, clock trust, TV timing.
+// Codex review of the daily routine (hunt 13): sync acknowledgements, minute precision, clock trust.
 TEST(review_fixes_routine_pass) {
     {   // an edit made while a sync was out is not cleared by its acknowledgement
         Game g = hatched();
@@ -4598,39 +4607,6 @@ TEST(review_fixes_routine_pass) {
         g.take_sfx(&line, &clip); EQ(clip, -1);
         g.listen_result(ANS_YES);
         g.take_sfx(&line, &clip); EQ(clip, -1); EQ(g.stars_today(), 0);
-    }
-    {   // a level result that comes back after 17:00 (or with an untrusted clock) starts no recording
-        for (int late = 0; late < 3; late++) {
-            Game g = hatched();
-            g.set_wall(at(2026, 11, 3, 16, 59));
-            g.s.opts |= OPT_TV_TEST; g.s.tv_day = (u16)(at(2026, 11, 3, 0, 0) / 86400);
-            g.listen_req = LREQ_NONE;
-            g.level_result(-30, 90);
-            if (late == 1) g.set_wall(at(2026, 11, 3, 17, 0));
-            if (late == 2) g.set_wall(at(2026, 11, 3, 16, 59), false);
-            g.level_result(-30, 90);
-            bool sample = g.listen_req == LREQ_LISTEN && g.listen_kind == LK_TV;
-            EQ(sample, late == 0);
-        }
-    }
-    {   // TV test switched on on the page on 1 November counts from then, however late the toy hears of it
-        Game g = hatched();
-        u16 nov1 = (u16)(at(2026, 11, 1, 0, 0) / 86400);
-        Settings page = g.settings();
-        page.v[K_TV_TEST] = 1; page.tv_day = nov1;
-        g.set_wall(at(2026, 11, 3, 10, 0));
-        g.apply_settings(4, page, 1 << K_TV_TEST);
-        CHECK(g.tv_on()); EQ(g.s.tv_day, nov1); EQ(g.settings().tv_day, nov1);
-        Game late = hatched();
-        late.set_wall(at(2026, 11, 8, 10, 0));
-        late.apply_settings(4, page, 1 << K_TV_TEST);
-        late.tick(100);
-        CHECK(!late.tv_on());                  // its seven days were over before it arrived
-        Game future = hatched();               // a date ahead of the toy's clock: from today
-        future.set_wall(at(2026, 11, 3, 10, 0));
-        page.tv_day = (u16)(nov1 + 400);
-        future.apply_settings(4, page, 1 << K_TV_TEST);
-        EQ(future.s.tv_day, at(2026, 11, 3, 0, 0) / 86400);
     }
     {   // toilet stays last: it waits for teeth's second try, even when that comes after its own window
         Game g = routine_game();
@@ -4814,7 +4790,8 @@ int main() {
         T(settings_close_when_the_grown_up_walks_away), T(every_scene_renders_for_every_character),
         T(one_good_morning_not_two), T(routine_school_morning), T(routine_weekend_and_holidays), T(routine_evening), T(routine_asks_during_her_break_then_she_goes_back_out), T(routine_question_due_mid_game_comes_late_not_at_bedtime), T(save_v8_loads_with_the_bath_question_slotted_in), T(routine_bath_question_after_her_bath_twice_a_week_at_most), T(save_v9_loads_into_v10), T(routine_weekend_sports), T(routine_suggestions_at_home_and_how_are_you), T(routine_asks_again_once),
         T(routine_stays_quiet), T(routine_question_flow), T(routine_variants_never_repeat_early), T(routine_parents_own), T(the_parents_own_routines_pack), T(save_v12_loads_into_v13), T(save_v7_loads_as_v8),
-        T(settings_sync_with_the_parent_page), T(tv_test_mode_listens_only_to_lasting_sound), T(radio_link_policy),
+        T(settings_sync_with_the_parent_page), T(bedtime_switch_lamp_and_her_birthday_from_the_page),
+        T(a_save_from_the_tv_test_loads_without_it), T(radio_link_policy),
         T(review_fixes_routine_pass), T(review_fixes_routine_pass2), T(review_fixes_routine_pass3),
     };
     static unsigned char pics[2 << 20];    // the spelling game's pictures, as the toy has them (when built)

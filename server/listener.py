@@ -4,8 +4,8 @@
     python3 server/listener.py --setup   # add token/defaults to ~/.config/unicorn-pet/personal.json (mode 600)
     python3 server/listener.py           # serve on the LAN (port from "listener", default 8765)
 
-Stdlib only, except the TV guess, which uses numpy + LiteRT (YAMNet) when present and falls back to a
-loudness feature otherwise; server/run.sh starts it from the venv server/setup.sh made with those. Speech to text is a
+Stdlib only, except the family page's notifications (push.py: cryptography), which is why server/run.sh starts it
+from the venv server/setup.sh made. Speech to text is a
 whisper-server child process (Homebrew whisper.cpp) bound to 127.0.0.1, so the model stays loaded.
 """
 import array
@@ -68,7 +68,6 @@ def defaults(cfg):
     return {
         "listener": f"{host or socket.gethostname().split('.')[0]}.local:8765",
         "journal_dir": f"~/Documents/{cfg.get('name', 'Unicorn')} günlüğü",
-        "tv_dir": "~/Documents/unicorn-tv-samples",
     }
 
 
@@ -96,7 +95,6 @@ def load_config():
     cfg = {**defaults(cfg), **cfg}
     cfg["port"] = int(cfg["listener"].rsplit(":", 1)[1])
     cfg["journal"] = Path(cfg["journal_dir"]).expanduser()
-    cfg["tv"] = Path(cfg["tv_dir"]).expanduser()
     cfg["state"] = Path(os.environ.get("UNICORN_STATE", DATA / "state.json"))
     cfg["answers"] = Path(os.environ.get("UNICORN_ANSWERS", DATA / "answers"))
     cfg["messages"] = Path(os.environ.get("UNICORN_MESSAGES", DATA / "messages"))   # the parents' voice messages
@@ -318,7 +316,7 @@ def hear(whisper, wav, pcm):
     return clean_transcript(whisper.transcribe(wav)) if has_voice(pcm) else ""
 
 
-# ---------------------------------------------------------------- journal + TV samples
+# ---------------------------------------------------------------- journal
 
 def recorded_at(value):
     try:
@@ -371,62 +369,6 @@ def write_journal(cfg, key, when, text, wav):
         with md.open("a", encoding="utf-8") as f:
             f.write(f"{head}\n## {when:%H:%M} — {question_text(key, cfg.get('name', ''))}\n\n{text}\n\n"
                     f"[ses]({audio.name})\n")
-
-
-TV_CLASSES = {5: "Speech synthesizer", 132: "Music", 262: "Background music", 263: "Theme music",
-              265: "Soundtrack music", 518: "Television", 519: "Radio"}
-_yamnet = None
-_yamnet_lock = threading.Lock()  # one interpreter, not thread-safe: one sample at a time
-
-
-def yamnet_scores(pcm):
-    """Mean YAMNet class scores over ~1 s windows, or None without numpy/LiteRT/the model."""
-    global _yamnet
-    try:
-        import numpy as np
-        from ai_edge_litert.interpreter import Interpreter
-    except ImportError:
-        return None
-    path = DATA / "yamnet.tflite"
-    if not path.exists():
-        return None
-    x = np.asarray(pcm, dtype=np.float32) / 32768.0
-    x = np.pad(x, (0, max(0, 15600 - len(x))))
-    scores = []
-    with _yamnet_lock:
-        if _yamnet is None:
-            _yamnet = Interpreter(model_path=str(path))
-            _yamnet.allocate_tensors()
-        inp, out = _yamnet.get_input_details()[0]["index"], _yamnet.get_output_details()[0]["index"]
-        for i in range(0, len(x) - 15600 + 1, 8000):
-            _yamnet.set_tensor(inp, x[i:i + 15600])
-            _yamnet.invoke()
-            scores.append(_yamnet.get_tensor(out)[0].copy())
-    return np.mean(scores, axis=0)
-
-
-def tv_guess(pcm):
-    """-> (guess, confidence, why). TV/speaker media is continuous sound with music or a TV-ish timbre;
-    a child answering the toy is a short burst between silences. shortcut: hand-set weights, untrained;
-    retune them from the labels the /tv page collects."""
-    db, v = voiced_frames(pcm)
-    active = sum(v) / len(v) if v else 0.0
-    loud = sum(d > -50 for d in db) / len(db) if db else 0.0  # steady sound at all, even if not speech-loud
-    s = yamnet_scores(pcm)
-    if s is None:
-        score, why = 0.5 * active + 0.5 * loud, {"active": round(active, 2), "sound": round(loud, 2)}
-    else:
-        media = float(sum(s[i] for i in TV_CLASSES))
-        score = 0.55 * min(1.0, 2 * media) + 0.25 * active + 0.2 * loud
-        top = sorted(range(len(s)), key=lambda i: -s[i])[:3]
-        why = {"media": round(media, 2), "active": round(active, 2), "sound": round(loud, 2),
-               "top": [[YAMNET_LABELS.get(i, str(i)), round(float(s[i]), 2)] for i in top]}
-    guess = "tv" if score >= 0.5 else "not_tv"
-    return guess, round(score if guess == "tv" else 1 - score, 2), why
-
-
-YAMNET_LABELS = {0: "Speech", 1: "Child speech", 2: "Conversation", 3: "Narration", 13: "Laughter", 24: "Singing",
-                 494: "Silence", 500: "Inside, small room", 506: "Noise", **TV_CLASSES}
 
 
 # ---------------------------------------------------------------- HTTP
@@ -565,22 +507,20 @@ class Handler(BaseHTTPRequestHandler):
                     self.send(200, body=data, ctype="application/x-unicorn-rgb565")
         elif path == "/login":
             self.send(200, body=parent.login_page(), ctype="text/html")
-        elif path in ("/", "/tv"):
+        elif path == "/":
             if self.parent_ok():
-                tab = "tv" if path == "/tv" else q.get("t", ["rutinler"])[0]
+                tab = q.get("t", ["rutinler"])[0]
                 with self.store.lock:
                     state = self.store.load()
                 body = {"rutinler": lambda: parent.tab_rutinler(state), "gunluk": lambda: parent.tab_gunluk(self.cfg),
-                        "tv": lambda: parent.tab_tv(self.cfg, state),
                         "oyuncak": lambda: parent.tab_oyuncak(state, self.bot.code_shown())}
                 tab = tab if tab in body else "rutinler"
                 err = q.get("e", [""])[0]
                 note = f'<p class="note">Kaydedilemedi: {html.escape(err)}</p>' if err else ""
                 self.send(200, body=parent.page("Unicorn Pet", note + body[tab](), tab), ctype="text/html")
-        elif m := re.fullmatch(r"/(tv|journal)/audio/([\w-]+\.wav)", path):
+        elif m := re.fullmatch(r"/journal/audio/([\w-]+\.wav)", path):
             if self.parent_ok(page=False):
-                folder = self.cfg["tv" if m[1] == "tv" else "journal"]
-                f = folder / m[2]
+                f = self.cfg["journal"] / m[1]
                 if f.is_file():
                     self.send(200, body=f.read_bytes(), ctype="audio/wav")
                 else:
@@ -595,10 +535,10 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/logout":
             self.auth.logout(self.sid())
             return self.redirect("/login", [("Set-Cookie", "sid=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict")])
-        if path in ("/settings", "/journal/delete", "/tv/label", "/voice/pair", "/voice/heart",
+        if path in ("/settings", "/journal/delete", "/voice/pair", "/voice/heart",
                     "/voice/forget"):
-            if self.parent_ok(page=path != "/tv/label"):
-                {"/settings": self.save_settings, "/journal/delete": self.delete_entry, "/tv/label": self.tv_label,
+            if self.parent_ok():
+                {"/settings": self.save_settings, "/journal/delete": self.delete_entry,
                  "/voice/pair": self.voice_pair, "/voice/heart": self.voice_heart,
                  "/voice/forget": self.voice_forget}[path]()
             return
@@ -630,7 +570,7 @@ class Handler(BaseHTTPRequestHandler):
                 if n:  # presses while the toy was out of reach arrive together: one message
                     telegram(self.cfg, love_text(n, state["toy"]["love"]))
             return
-        if path not in ("/v1/answer", "/v1/journal", "/v1/tv-sample"):
+        if path not in ("/v1/answer", "/v1/journal"):
             return self.send(404, {"error": "not found"})
         self.audio(path)
 
@@ -643,8 +583,6 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError as e:
             return self.send(400, {"error": str(e)})
         when = recorded_at(self.headers.get("X-Recorded-At"))
-        if path == "/v1/tv-sample":
-            return self.tv_sample(wav, pcm, when)
         key = self.headers.get("X-Question", "")
         kind = "open" if path == "/v1/journal" else self.headers.get("X-Kind", "")
         if (key != "HAPPY" and key not in routines.QUESTIONS and key not in custom.KEYS or kind not in ("yesno", "open")
@@ -719,32 +657,6 @@ class Handler(BaseHTTPRequestHandler):
         if f is not None:
             parent.journal_delete(self.cfg["journal"], f.get("wav", [""])[-1])
             self.redirect("/?t=gunluk")
-
-    def tv_sample(self, wav, pcm, when):
-        guess, conf, why = tv_guess(pcm)
-        self.cfg["tv"].mkdir(parents=True, exist_ok=True)
-        f = reserve(self.cfg["tv"] / f"{when:%Y-%m-%d_%H%M%S}.wav")
-        f.write_bytes(wav)
-        f.with_suffix(".json").write_text(json.dumps(
-            {"guess": guess, "confidence": conf, "label": None, "why": why}, ensure_ascii=False))
-        self.send(200, {"guess": guess, "confidence": conf})
-
-    def tv_label(self):
-        raw = self.body(10_000)
-        if raw is None:
-            return
-        try:
-            req = json.loads(raw)
-            name, label = str(req["name"]), req["label"]
-        except (ValueError, KeyError, TypeError):
-            return self.send(400, {"error": "json"})
-        f = self.cfg["tv"] / f"{name}.json"
-        if not re.fullmatch(r"[\w-]+", name) or label not in ("tv", "not_tv") or not f.exists():
-            return self.send(400, {"error": "name/label"})
-        d = json.loads(f.read_text())
-        d["label"] = label
-        f.write_text(json.dumps(d, ensure_ascii=False))
-        self.send(200, {"ok": True})
 
 
 class Server(ThreadingHTTPServer):
