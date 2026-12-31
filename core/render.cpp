@@ -1606,14 +1606,12 @@ static int mail_y(const Game& g, int m, bool hop) {
     return MAIL_Y0 + g.mail_row(m) * MAIL_H + (hop && !g.calm() ? arc((now(g) + m * 500) % 1500, 600, 10) : 0);
 }
 
-// The voice message: a letter with a heart seal.
-static void envelope(const Game& g) {
+// A voice message: a letter with a heart seal, in a MAIL_H box from (x, top); fresh: not listened to yet.
+static void envelope(int x, int top, bool fresh) {
     static const u16 PAPER = rgb(0xFF, 0xF6, 0xE6), FOLD = rgb(0xE8, 0xD2, 0xB4), EDGE = rgb(0x8A, 0x6A, 0x4A);
-    bool fresh = !(g.s.msg_id & MSG_PLAYED);
-    int top = mail_y(g, MAIL_VOICE, fresh);
-    int x0 = MAIL_X0 + 6, x1 = MAIL_X1 - 6, y0 = top + 14, y1 = top + MAIL_H - 10, w = x1 - x0, h = (y1 - y0) * 3 / 5;
+    int x0 = x + 6, x1 = x + MAIL_X1 - MAIL_X0 - 6, y0 = top + 14, y1 = top + MAIL_H - 10, w = x1 - x0, h = (y1 - y0) * 3 / 5;
     rrect(x0, y0, x1, y1, 6, PAPER, EDGE, 3);
-    for (int x = x0 + 3; x < x1 - 3; x++) {             // the flap: a V from the top corners, 3 px thick
+    for (x = x0 + 3; x < x1 - 3; x++) {             // the flap: a V from the top corners, 3 px thick
         int d = x - x0 < w / 2 ? x - x0 : x1 - x, y = y0 + 2 + d * h / (w / 2);
         fill(x, y0 + 3, x + 1, y, FOLD);
         fill(x, y, x + 1, y + 3, EDGE);
@@ -1645,13 +1643,46 @@ static void heart_letter(const Game& g) {
 static void photo_frame(const Game& g) {
     static const u16 WOOD = rgb(0xC9, 0x8A, 0x4B), DARK = rgb(0x7A, 0x4A, 0x22), SKY = rgb(0x9F, 0xDB, 0xFF),
                      HILL = rgb(0x5C, 0xC4, 0x6E);
-    int top = mail_y(g, MAIL_PHOTO, !g.photo_seen);
+    bool fresh = g.unseen();
+    int top = mail_y(g, MAIL_PHOTO, fresh);
     int x0 = MAIL_X0 + 8, x1 = MAIL_X1 - 8, y0 = top + 10, y1 = top + MAIL_H - 6;
     rrect(x0, y0, x1, y1, 4, WOOD, DARK, 3);
     fill(x0 + 7, y0 + 7, x1 - 7, y1 - 7, SKY);
     for (int r = 0; r < 16; r++) fill(x0 + 26 - r, y1 - 23 + r, x0 + 28 + r, y1 - 22 + r, HILL);   // a hill
     ellipse(x1 - 18, y0 + 17, 6, 6, YELLOW);
-    if (!g.photo_seen) sparkle(x1 - 2, y0 - 4, 2, YELLOW);
+    if (fresh) sparkle(x1 - 2, y0 - 4, 2, YELLOW);
+}
+
+// The last voice messages: a letter and who sent it, a row each.
+static void voice_list(const Game& g) {
+    for (int i = 0; i < VOICES; i++) {
+        const VoiceMsg& m = g.msgs[i];
+        if (!m.id) continue;
+        int y = ROW_Y0 + i * (ROW_H + ROW_GAP), room = ROW_X1 - ROW_X0 - 120;
+        rrect(ROW_X0, y, ROW_X1, y + ROW_H, 18, SEL, m.played ? LILAC : YELLOW, 3);
+        envelope(ROW_X0 + 14, y + (ROW_H - MAIL_H) / 2, !m.played);
+        int sc = text_w(m.by, 3) <= room ? 3 : 2;
+        text_clip(m.by, ROW_X0 + 106, y + ROW_H / 2 - 4 * sc, sc, INK, room);
+    }
+}
+
+static u16 mix2(u16 a, u16 b) { return (u16)((a & b) + (((a ^ b) & 0xF7DE) >> 1)); }   // two RGB565 pixels' average
+
+// The gallery: each photo at a quarter of its size (the middle 2x2 of every 4x4), straight from the full one.
+static void gallery(const Game& g) {
+    for (int i = 0; i < PHOTOS; i++) {
+        const Photo& p = g.photos[i];
+        int x0 = BOX_X0 + i % 3 * BOX_DX, y0 = BOX_Y0 + i / 3 * BOX_DY;
+        rrect(x0 - 3, y0 - 3, x0 + BOX_W + 3, y0 + BOX_H + 3, 4, SEL, p.id && !p.seen ? YELLOW : LILAC, 3);
+        if (!p.id) continue;
+        for (int r = 0; r < BOX_H; r++) {
+            if (y0 + r < CY0 || y0 + r >= CY1) continue;
+            const u16 *a = p.px + (r * 4 + 1) * SCREEN_W + 1, *b = a + SCREEN_W;
+            u16* out = FB + (y0 + r - CY0) * SCREEN_W + x0;
+            for (int c = 0; c < BOX_W; c++, a += 4, b += 4) out[c] = mix2(mix2(a[0], a[1]), mix2(b[0], b[1]));
+        }
+        if (!p.seen) sparkle(x0 + BOX_W - 4, y0 + 4, 2, YELLOW);
+    }
 }
 
 static void scene_home(const Game& g) {
@@ -1745,7 +1776,7 @@ static void scene_home(const Game& g) {
     squash_now = 0;
     turn = 1;
     butterfly(g);
-    if (g.envelope()) envelope(g);
+    if (g.envelope()) envelope(MAIL_X0, mail_y(g, MAIL_VOICE, g.unheard()), g.unheard());
     if (g.mail(MAIL_HEARTS)) heart_letter(g);
     if (g.mail(MAIL_PHOTO)) photo_frame(g);
     if (g.memory_new && g.memory_at && g.s.care_days) {   // today's picture floats up to her name
@@ -3593,13 +3624,20 @@ void render_band(const Game& g, u16* buf, int y0, int y1) {
     LANG = g.s.lang < STR_LANGS ? g.s.lang : 0;
     SC = g.stage() == STAGE_FOAL ? 4 : 6;
     palettes();
-    if (g.photo_open && g.photo) {          // the parents' photo on the whole screen: just its rows
-        const u16* src = g.photo + CY0 * SCREEN_W;   // (no libc here: the wasm build is freestanding)
+    if (const Photo* p = g.photo(g.photo_open)) {   // the parents' photo on the whole screen: just its rows
+        const u16* src = p->px + CY0 * SCREEN_W;   // (no libc here: the wasm build is freestanding)
         for (int i = 0, n = (CY1 - CY0) * SCREEN_W; i < n; i++) FB[i] = src[i];
+        house_button();                     // back to the gallery
         particles(g);                       // her hearts rise over it
         return;
     }
     fill(0, 0, SCREEN_W, SCREEN_H, BLACK);
+    if (g.panel) {
+        if (g.panel == PANEL_VOICES) voice_list(g); else gallery(g);
+        house_button();
+        particles(g);
+        return;
+    }
     char line[32];
     switch (g.scene) {
     case SC_EGG:   scene_egg(g); break;

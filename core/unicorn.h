@@ -259,8 +259,15 @@ enum {
 // home: what the parents sent, a column top right (the shown ones from the top, in Mail order)
 enum Mail { MAIL_VOICE, MAIL_HEARTS, MAIL_PHOTO, MAIL_COUNT };
 enum { MAIL_X0 = 282, MAIL_X1 = 360, MAIL_Y0 = 98, MAIL_H = 66, HEART_RAIN_MAX = 60 };
-enum { PHOTO_MS = 30000, PHOTO_ID_MAX = 0x7FFF, PHOTO_HEARTS_MAX = 9999 };   // a photo from the parents: open on the
-    // whole screen this long after the last tap
+enum { PHOTO_MS = 30000, PHOTO_ID_MAX = 0x7FFF, PHOTO_HEARTS_MAX = 9999 };   // a photo from the parents (or the list
+    // or the gallery below) stays open this long after the last tap
+// The last ones from the parents, newest first; one more and the oldest falls off (server/voicebot.py keeps as many).
+enum { VOICES = 3, PHOTOS = 9, BY_MAX = 28 };
+struct VoiceMsg { u16 id; u8 played; char by[BY_MAX]; };        // by: the sender's name, UTF-8 ("" unknown)
+struct Photo { const u16* px; u16 id, hearts; u8 seen; };       // px: SCREEN_W x SCREEN_H RGB565, the platform's
+enum Panel { PANEL_NONE, PANEL_VOICES, PANEL_PHOTOS };          // over the home screen: the list, the 3x3 gallery
+enum { ROW_X0 = 16, ROW_X1 = 352, ROW_Y0 = 98, ROW_H = 104, ROW_GAP = 8,
+       BOX_W = SCREEN_W / 4, BOX_H = SCREEN_H / 4, BOX_X0 = 23, BOX_Y0 = 87, BOX_DX = BOX_W + 23, BOX_DY = BOX_H + 8 };
 enum { MSG_ID_MAX = 0x7FFF, MSG_PLAYED = 0x8000 };   // Save::msg_id
 struct Save {
     u8 version, character, hatched, muted;
@@ -311,7 +318,7 @@ struct Save {
     u16 love;                 // v11: presses of the toy box's "I love mum and dad" (the parents see it)
     u16 song_day;             //      local day her holiday song last played (once on the day)
     u16 kid_bday;             // v12: the child's birthday from the parent page, kid_date() packed (0 = none)
-    u16 msg_id;               //      the parents' voice message she holds (1..MSG_ID_MAX, from the listener), MSG_PLAYED
+    u16 msg_id;               //      the parents' voice message she last listened to (1..MSG_ID_MAX, from the listener) + MSG_PLAYED
                               //      once she listened to it; 0 = none (v12's spare: no new version)
     u16 r_ans_c[C_SLOTS];     // v13: today's answers to the parents' own routines Q_C1.. (r_done's hello: bit 20 -> 28)
     u32 check;                // FNV-1a over everything above
@@ -457,15 +464,15 @@ struct Game {
     u8 memory_new, album_unseen;          // a picture is waiting to float into the album
     u16 book;                             // the album book being looked at
     u8 party, party_arg;                  // a celebration on the home screen right now (Party)
-    u8 msg_ready;                         // the board holds Save::msg_id's audio (it is lost at a power cut)
+    VoiceMsg msgs[VOICES];                // the parents' voice messages the board holds (RAM: fetched again after a restart)
+    u16 msg_say;                          // the one she tapped (SFX_MESSAGE's clip)
     u16 hearts_id, hearts_n;              // hearts the parents sent (from the listener; 0 = none), how many
     u8 hearts_seen;                       // she opened them (the listener then forgets them)
     u16 heart_rain;                       // hearts still to rise over the screen after she opened them
-    const u16* photo;                     // the parents' photo, SCREEN_W x SCREEN_H RGB565 (the platform's; null: none)
-    u16 photo_id;                         // its id from the listener (RAM only: fetched again after a restart)
-    u8 photo_seen, photo_open;            // she opened it; it fills the screen now (home only)
-    u16 photo_hearts;                     // taps on it while open: a heart each (the listener tells the parents)
-    u32 photo_at, photo_opened;           // stamp() of its last tap (or opening), and of its opening
+    Photo photos[PHOTOS];                 // the parents' photos (RAM); hearts: her taps on it, the listener tells them
+    u8 panel;                             // Panel: open over the home screen
+    u16 photo_open;                       // the id of the photo that fills the screen (over PANEL_PHOTOS), 0 none
+    u32 panel_at, panel_opened;           // stamp() of the last tap there, and of what is on show opening
     u8 polling, poll_fails, poll_lit;     // a battery sync is under way (Link); tries in a row that did not sync;
                                           // screen_on at the last check_poll (its lighting up)
     u32 poll_at;                          // stamp() of the last battery sync try (0: none yet)
@@ -584,10 +591,16 @@ struct Game {
     int stage() const;                           // Stage, from the care days
     int look() const { return s.look ? s.look - 1 : s.character; }   // whose colours she wears (the name stays hers)
     int years() const;
-    void message_arrived(u16 id);
-    void check_poll();         // platform: a voice message's audio is in (the same one again after a restart)
+    // platform: a voice message's audio is in, or a photo in px (which must stay valid while photos[] has it).
+    // Oldest first: each goes to the front. played / seen: the listener knows it from before a restart.
+    void message_arrived(u16 id, const char* by = "", bool played = false);
+    void photo_arrived(u16 id, const u16* px, bool seen = false);
+    void check_poll();
     void hearts_arrived(u16 id, u16 n);   // platform: hearts from the parents (the same id again: nothing new)
-    void photo_arrived(u16 id, const u16* px);   // platform: a new photo is in px (it stays valid until the next one)
+    const Photo* photo(u16 id) const;     // null: not one she holds
+    bool unheard() const;                 // a voice message she has not listened to
+    bool unseen() const;                  // a photo she has not opened
+    int panel_item(int x, int y) const;   // the open panel's row or box under a touch that holds something, -1 none
     bool mail(int m) const;               // that mail shows on the home screen now
     int mail_row(int m) const;            // its row in the column, -1 if not shown
     int mail_at(int x, int y) const;      // the mail under a touch, -1 none
@@ -703,6 +716,8 @@ private:
     void wifi_request(int req, int arg = 0);
     void update_input(int type, int x, int y);
     void burst(int kind, int x, int y, int n);
+    void show_panel(u8 p);
+    void panel_input(int type, int x, int y);
     void cue(int id, int line = -1);            // a sound, and what she says with it (-1: the usual line)
     void say_clip(int first, int list);          // a routine clip: one of the 10 from `first`, bag `list`
     void check_routine();

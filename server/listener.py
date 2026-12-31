@@ -491,7 +491,8 @@ class Handler(BaseHTTPRequestHandler):
                     self.send(404, {"error": "no such version"})
                 else:
                     self.send(200, body=data, ctype="application/x-unicorn-custom")
-        elif path in ("/family/who", "/family/state", "/family/settings", "/family/routines", "/family/wifi"):
+        elif path in ("/family/who", "/family/state", "/family/settings", "/family/routines", "/family/wifi",
+                      "/family/voice", "/family/photo"):
             self.fam.route(self, path[8:])
         elif path == "/v1/photo":
             if self.authorised():
@@ -557,6 +558,8 @@ class Handler(BaseHTTPRequestHandler):
                         extra = self.bot.status(state, report)   # a voice message to offer, "Dinlendi" to tell
                         extra.update(family.photo_status(state, report))
                         extra.update(custom.status(state, report))
+                        if "routines" in extra:   # the toy makes room for just that much
+                            extra["routines_size"] = len(self.custom.file(extra["routines"]) or b"")
                         extra.update(wifi.status(state, report))
                         extra["zone"] = state["settings"]["zone"]   # every time: the toy keeps it only when it differs
                         hearts = family.photo_hearts(state, report)
@@ -564,8 +567,8 @@ class Handler(BaseHTTPRequestHandler):
                 except (ValueError, TypeError, AttributeError) as e:  # a payload of the wrong shape: 400, not a dropped line
                     return self.send(400, {"error": str(e)})
                 self.send(200, {"ok": True, **extra})
-                if hearts:                 # her taps on the photo: a notification to its sender's phone
-                    self.fam.notify_hearts(hearts)
+                for news in hearts:        # her taps on a photo: a notification to its sender's phone
+                    self.fam.notify_hearts(news)
                 n = love_news(before, state["toy"].get("love"))
                 if n:  # presses while the toy was out of reach arrive together: one message
                     telegram(self.cfg, love_text(n, state["toy"]["love"]))

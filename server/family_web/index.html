@@ -31,8 +31,9 @@
     <div class="card">
       <h2>🎙️ Sesli mesaj</h2>
       <button id="rec" class="big">Basılı tut, konuş</button>
-      <p class="hint">En fazla 30 saniye. Yenisi, dinlenmemiş eskisinin yerine geçer.</p>
+      <p class="hint">En fazla 30 saniye. Oyuncakta son 3 ses adınızla durur.</p>
       <p id="msg" class="state"></p>
+      <div id="voices"></div>
     </div>
 
     <div class="card">
@@ -48,6 +49,7 @@
       <canvas id="preview" width="368" height="448" hidden></canvas>
       <button id="sendphoto" hidden>Gönder</button>
       <p id="photostate" class="state"></p>
+      <div id="gallery" class="gallery"></div>
       <button id="notify" class="soft" hidden>🔔 Kalp gelince bana haber ver</button>
       <p id="notifyhint" class="hint" hidden></p>
     </div>
@@ -130,6 +132,12 @@
       <div id="status"></div>
     </div>
   </section>
+
+  <dialog id="viewer" aria-label="Fotoğraf">
+    <img id="big" alt="">
+    <p id="bigtext" class="hint"></p>
+    <button id="closeviewer" class="soft">Kapat</button>
+  </dialog>
 
   <p id="flash" role="status"></p>
 </main>

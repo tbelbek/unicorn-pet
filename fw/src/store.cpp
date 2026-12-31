@@ -167,6 +167,8 @@ void store_load_packs() {
     if (xTaskCreatePinnedToCore(load_task, "packs", 6144, nullptr, 1, nullptr, 0) != pdPASS) packs_ready = true;
 }
 
+bool store_ready() { return packs_ready; }
+
 bool store_pack(int which, Pack* out) {
     if (!packs_ready || which < 0 || which >= PACKS || !packs[which].data) return false;
     *out = packs[which];

@@ -34,14 +34,13 @@ struct Snap {                              // the core's state for /v1/status, r
     int rday_now;                          // her routine day now (Game::rday_now), -1 = no trusted clock
     int battery, fw, update, stars;
     int love;                              // ANNE BABA presses, settled (20 s after the last), -1 not yet known
-    u16 msg_have, msg_played;              // the voice message whose audio she holds, the one she listened to (0 none)
+    struct { u16 id; bool played; } msgs[VOICES];             // the voice messages she holds
     u16 hearts_have, hearts_seen;          // the hearts she holds, the ones she opened (0 none)
-    u16 photo_have, photo_seen;            // the photo she holds, the one she opened (0 none)
-    u16 photo_hearts;                      // her taps on it (settled, like love: one report per burst)
+    struct { u16 id, hearts; bool seen; } photos[PHOTOS];     // hearts: her taps (settled, like love: one report per burst)
     bool plugged, valid;
 };
-struct Result { uint8_t kind, answer; uint32_t present; uint32_t rev; Settings page; SyncMark mark; };
-enum { R_ANSWER, R_CONFIG, R_SYNCED, R_MESSAGE, R_HEARTS, R_PHOTO };   // rev: the id; present: how many hearts / which pbuf
+struct Result { uint8_t kind, answer; uint32_t present; uint32_t rev; Settings page; SyncMark mark; char by[BY_MAX]; };
+enum { R_ANSWER, R_CONFIG, R_SYNCED, R_MESSAGE, R_HEARTS, R_PHOTO };   // rev: the id; answer: played / seen; present: how many hearts / the photo's buffer
 struct Job { volatile bool full; int question, kind; uint32_t len, local_s; uint8_t* wav; };
 
 static SemaphoreHandle_t mx, talk;         // mx: the shared data below; talk: one HTTP conversation at a time
@@ -65,8 +64,6 @@ static uint8_t* jbuf;                      // a journal entry on its way out
 static char* mbuf;                         // PSRAM: a voice message on its way in (headers, then the pack)
 static const int MBUF_SIZE = AUDIO_MESSAGE_MAX + 1024;
 static const int PHOTO_BYTES = up::SCREEN_W * up::SCREEN_H * 2;   // RGB565 little-endian, the core's u16s
-static char* pbuf[2];                      // PSRAM: the photo on show, and the next one coming in (+ headers)
-static int pbuf_next;                      // the one not on show
 
 // ---- HTTP -------------------------------------------------------------------------------------------
 static int32_t left(uint32_t deadline) { int32_t ms = (int32_t)(deadline - millis()); return ms > 0 ? ms : 0; }
@@ -193,7 +190,7 @@ static void iso(uint32_t local_s, int32_t offset, char* out, int n) {   // X-Rec
              (unsigned)(local_s % 60), off < 0 ? '-' : '+', a / 60, a % 60);
 }
 
-static void push(const Result& r) { xQueueSend(results, &r, 0); }
+static bool push(const Result& r) { return xQueueSend(results, &r, 0) == pdTRUE; }
 
 // ---- settings <-> the page's JSON ------------------------------------------------------------------
 static u32 day_of(const char* s) {         // "YYYY-MM-DD" -> local days since 2000-01-01, 0 if not a date
@@ -288,16 +285,16 @@ static String status_json(const Snap& sn, const Settings& st, u32 rev) {
     u16 kb = st.v[K_KID_BDAY];             // reported back unchanged: the toy never edits it
     if (kb) { snprintf(t, sizeof t, "%04d-%02d-%02d", 2000 + (kb >> 9), kb >> 5 & 15, kb & 31); s["kid_bday"] = t; }
     else s["kid_bday"] = "";
-    doc["message"] = sn.msg_have;          // the listener offers its message when this differs
-    if (sn.msg_played) doc["message_played"] = sn.msg_played;
+    JsonArray ms = doc["messages"].to<JsonArray>();   // the listener offers the ones missing here (and in "photos")
+    for (auto& m : sn.msgs) if (m.id) { JsonObject e = ms.add<JsonObject>(); e["id"] = m.id; e["played"] = m.played; }
     doc["hearts"] = sn.hearts_have;        // the listener offers newer hearts when this differs
     if (sn.hearts_seen) doc["hearts_seen"] = sn.hearts_seen;
     uint16_t cv = 0;
     store_custom(nullptr, &cv, nullptr);
     doc["custom"] = cv;                    // custom.bin's version (0 none): also tells the listener this toy takes one
-    doc["photo"] = sn.photo_have;          // the listener offers its photo when this differs
-    if (sn.photo_seen) doc["photo_seen"] = sn.photo_seen;
-    if (sn.photo_have) doc["photo_hearts"] = sn.photo_hearts;   // the listener tells the parents' phones
+    JsonArray ps = doc["photos"].to<JsonArray>();
+    for (auto& p : sn.photos)
+        if (p.id) { JsonObject e = ps.add<JsonObject>(); e["id"] = p.id; e["seen"] = p.seen; e["hearts"] = p.hearts; }
     if (sn.love >= 0) doc["love"] = sn.love;   // the listener sends new presses to the parents' Telegram
     doc["battery"] = sn.battery; doc["plugged"] = sn.plugged; doc["fw"] = sn.fw; doc["update"] = sn.update;
     JsonObject wf = doc["wifi"].to<JsonObject>();   // the networks she knows (names only) for the family page
@@ -327,51 +324,56 @@ static String status_json(const Snap& sn, const Settings& st, u32 rev) {
     return out;
 }
 
-// GET /v1/message: the parents' voice message (one-clip UPO1 pack) into the audio task's buffer. Kept only
-// when it is whole and plays; else the next status offers it again.
-static void fetch_message(int id) {
-    if (!mbuf) return;
+// GET /v1/message: a parents' voice message (one-clip UPO1 pack) into the audio task's keeping, when it is whole
+// and plays. False: not now, worth another try (nobody there, one is playing, no memory); one that is gone from
+// the listener or damaged is passed over.
+static bool fetch_message(int id, const char* by, bool played) {
+    if (!mbuf) return false;
     char path[32];
     snprintf(path, sizeof path, "/v1/message?id=%d", id);
     int at = 0, blen = 0;
     int st = http_into("GET", path, nullptr, 0, nullptr, MESSAGE_MS, nullptr, mbuf, MBUF_SIZE, &at, &blen);
     up::Clip probe;
-    if (st != 200 || blen > AUDIO_MESSAGE_MAX ||
-        !up::pack_clip((const u8*)mbuf + at, blen, 0, 0, &probe) || !audio_message((const uint8_t*)mbuf + at, blen)) {
+    bool good = st == 200 && blen <= AUDIO_MESSAGE_MAX && up::pack_clip((const u8*)mbuf + at, blen, 0, 0, &probe);
+    if (!good || !audio_message(id, (const uint8_t*)mbuf + at, blen)) {
         Serial.printf("message %d: not taken (%d, %d bytes)\n", id, st, blen);
-        return;
+        return !good && (st == 200 || st == 404);
     }
-    Result r = {R_MESSAGE, 0, 0, (uint32_t)id, {}, {}};
-    push(r);
+    Result r = {R_MESSAGE, played, 0, (uint32_t)id, {}, {}, {}};
+    snprintf(r.by, sizeof r.by, "%s", by);
+    return push(r);
 }
 
-// GET /v1/photo: the parents' photo, a whole screen of RGB565, into the buffer not on show. Moved to the
-// buffer's start (the headers' length is odd at times: the core reads it as u16s).
-static void fetch_photo(int id) {
-    char* b = pbuf[pbuf_next];
-    if (!b) return;
+// GET /v1/photo: a parents' photo, a whole screen of RGB565, into a buffer of its own that the main task takes over.
+// Moved to the buffer's start (the headers' length is odd at times: the core reads it as u16s). False as above.
+static bool fetch_photo(int id, bool seen) {
+    char* b = (char*)ps_malloc(PHOTO_BYTES + 1024);
+    if (!b) { Serial.printf("photo %d: no memory\n", id); return false; }
     char path[32];
     snprintf(path, sizeof path, "/v1/photo?id=%d", id);
     int at = 0, blen = 0;
     int st = http_into("GET", path, nullptr, 0, nullptr, PHOTO_GET_MS, nullptr, b, PHOTO_BYTES + 1024, &at, &blen);
     if (st != 200 || blen != PHOTO_BYTES) {
         Serial.printf("photo %d: not taken (%d, %d bytes)\n", id, st, blen);
-        return;
+        free(b);
+        return st == 200 || st == 404;
     }
     memmove(b, b + at, PHOTO_BYTES);
-    Result r = {R_PHOTO, 0, (uint32_t)pbuf_next, (uint32_t)id, {}, {}};
-    push(r);
-    pbuf_next ^= 1;
+    Result r = {R_PHOTO, seen, (uint32_t)b, (uint32_t)id, {}, {}, {}};
+    if (push(r)) return true;
+    free(b);
+    return false;
 }
 
 // GET /v1/routines: a new custom.bin (the parents' own routines), checked and kept by the store, which applies it.
-static void fetch_custom(int ver) {
-    char* b = (char*)ps_malloc(up::CUSTOM_MAX + 1024);
+static void fetch_custom(int ver, int size) {   // size: 0 not told (an older listener); the photos leave no room for the most
+    int cap = (size > 0 && size < up::CUSTOM_MAX ? size : up::CUSTOM_MAX) + 1024;
+    char* b = (char*)ps_malloc(cap);
     if (!b) return;
     char path[32];
     snprintf(path, sizeof path, "/v1/routines?ver=%d", ver);
     int at = 0, blen = 0;
-    int st = http_into("GET", path, nullptr, 0, nullptr, CUSTOM_GET_MS, nullptr, b, up::CUSTOM_MAX + 1024, &at, &blen);
+    int st = http_into("GET", path, nullptr, 0, nullptr, CUSTOM_GET_MS, nullptr, b, cap, &at, &blen);
     if (st != 200 || blen <= 0 || blen > up::CUSTOM_MAX) {
         Serial.printf("routines %d: not taken (%d, %d bytes)\n", ver, st, blen);
         free(b);
@@ -408,25 +410,33 @@ static bool sync_now() {                   // false: the listener could not be r
         push(r);
         JsonDocument doc;
         bool ok = !deserializeJson(doc, reply);
-        int id = ok ? doc["message"] | 0 : 0;
         int hid = ok ? doc["hearts"]["id"] | 0 : 0, hn = ok ? doc["hearts"]["n"] | 0 : 0;
         if (hid > 0 && hid <= 0xFFFF && hn > 0 && hid != sn.hearts_have) {
             Result h = {R_HEARTS, 0, (uint32_t)(hn > 0xFFFF ? 0xFFFF : hn), (uint32_t)hid, {}, {}};
             push(h);
         }
-        if (id > 0 && id <= MSG_ID_MAX && id != sn.msg_have) fetch_message(id);
-        int pid = ok ? doc["photo"] | 0 : 0;
-        if (pid > 0 && pid <= up::PHOTO_ID_MAX && pid != sn.photo_have) fetch_photo(pid);
         int rv = ok ? doc["routines"] | 0 : 0;
         uint16_t cv = 0;
         store_custom(nullptr, &cv, nullptr);
-        if (rv > 0 && rv <= 0xFFFF && rv != cv) fetch_custom(rv);
+        if (rv > 0 && rv <= 0xFFFF && rv != cv) fetch_custom(rv, doc["routines_size"] | 0);
         const char* z = ok ? doc["zone"] | (const char*)nullptr : nullptr;   // absent (an older listener): no change
         if (z && strlen(z) < sizeof zone_new) {
             xSemaphoreTake(mx, portMAX_DELAY);
             strcpy(zone_new, z);
             zone_come = true;
             xSemaphoreGive(mx);
+        }
+        // Oldest first, each to the front of her list, so one that may work later holds back the newer ones; a
+        // child waiting to be understood goes first. The rest come with the next status.
+        for (JsonObject o : ok ? doc["messages"].as<JsonArray>() : JsonArray()) {
+            int id = o["id"] | 0;
+            if (answer_job.full) break;
+            if (id > 0 && id <= MSG_ID_MAX && !fetch_message(id, o["by"] | "", o["played"] | false)) break;
+        }
+        for (JsonObject o : ok && store_ready() ? doc["photos"].as<JsonArray>() : JsonArray()) {
+            int id = o["id"] | 0;
+            if (answer_job.full) break;
+            if (id > 0 && id <= PHOTO_ID_MAX && !fetch_photo(id, o["seen"] | false)) break;
         }
         JsonArray ops = ok ? doc["wifi"].as<JsonArray>() : JsonArray();
         for (JsonObject o : ops) {         // the family page's WiFi changes, in order; the main task applies them
@@ -509,8 +519,7 @@ static void drop_link() {                  // under `talk`: the clock task may b
 // does not light-sleep.
 enum { LOVE_QUIET_MS = 20000 };
 static volatile bool love_job;
-static int love_live = -1, ph_live;
-static u16 ph_id;
+static int love_live = -1, ph_live;        // ph_live: the hearts on all the photos she holds
 static uint32_t love_at;
 
 static void net_task(void*) {
@@ -593,8 +602,6 @@ void net_begin() {
     answer_job.wav = (uint8_t*)ps_malloc(cap);
     jbuf = (uint8_t*)ps_malloc(cap);
     mbuf = (char*)ps_malloc(MBUF_SIZE);
-    pbuf[0] = (char*)ps_malloc(PHOTO_BYTES + 1024);
-    pbuf[1] = (char*)ps_malloc(PHOTO_BYTES + 1024);
     xTaskCreatePinnedToCore(net_task, "net", 12288, nullptr, 1, &task, 0);
 }
 
@@ -618,6 +625,18 @@ void net_answer(int question, int kind, const uint8_t* wav, uint32_t len) {
 }
 bool net_busy() { return held || joining || answer_job.full || love_job || love_at || home_probe == 1; }
 
+// The buffers of the photos she holds are main's: each one she let go of (the oldest, or a photo she had) is freed.
+static void photo_in(Game& g, u16 id, u16* px, bool seen) {
+    static u16* own[PHOTOS + 1];           // one free slot at least, before each arrival
+    for (auto& o : own) if (!o) { o = px; break; }
+    g.photo_arrived(id, px, seen);
+    for (auto& o : own) {
+        bool used = false;
+        for (auto& p : g.photos) used |= p.id && p.px == o;
+        if (!used) { free(o); o = nullptr; }
+    }
+}
+
 void net_poll(Game& g, uint32_t now) {
     static uint32_t last_snap, last_nets;
     if (!mx) return;
@@ -637,26 +656,30 @@ void net_poll(Game& g, uint32_t now) {
         snap.plugged = g.plugged;
         snap.fw = g.fw_version;
         snap.update = g.update_waiting() ? g.update_ver : 0;
-        snap.msg_have = g.msg_ready ? g.s.msg_id & MSG_ID_MAX : 0;
-        snap.msg_played = g.s.msg_id & MSG_PLAYED ? g.s.msg_id & MSG_ID_MAX : 0;
+        for (int i = 0; i < VOICES; i++) snap.msgs[i] = {g.msgs[i].id, g.msgs[i].played != 0};
         snap.hearts_have = g.hearts_id;
         snap.hearts_seen = g.hearts_seen ? g.hearts_id : 0;
-        snap.photo_have = g.photo ? g.photo_id : 0;
-        if (snap.photo_have != ph_id) { ph_id = snap.photo_have; ph_live = g.photo_hearts; snap.photo_hearts = (u16)ph_live; }
-                                           // (a new photo: its count, never the last one's under its id)
-        snap.photo_seen = g.photo && g.photo_seen ? g.photo_id : 0;
+        const Snap old = snap;             // the settled hearts, found by id (a new photo moves them along)
+        for (int i = 0; i < PHOTOS; i++) {
+            const Photo& p = g.photos[i];
+            snap.photos[i] = {p.id, 0, p.seen != 0};
+            for (auto& o : old.photos) if (p.id && o.id == p.id) snap.photos[i].hearts = o.hearts;
+        }
         if (love_live < 0) { love_live = g.s.love; snap.love = love_live; }   // at boot: settled, nothing to tell
         snap.valid = true;
         if (!last_nets || now - last_nets >= 10000) { last_nets = now ? now : 1; nets_n = wifi_known(nets, WIFI_KNOWN_MAX); nets_saved = wifi_saved_n(); }
         xSemaphoreGive(mx);
     }
     if (love_live >= 0 && g.s.love != love_live) { love_live = g.s.love; love_at = now ? now : 1; }
-    if (g.photo_hearts != ph_live) { ph_live = g.photo_hearts; love_at = now ? now : 1; }
+    int hearts = 0;
+    for (auto& p : g.photos) hearts += p.hearts;
+    if (hearts > ph_live) love_at = now ? now : 1;
+    ph_live = hearts;                      // (fewer: a photo fell off, nothing to tell)
     if (love_at && now - love_at >= LOVE_QUIET_MS) {   // the burst is over: settle it and report once
         love_at = 0;
         xSemaphoreTake(mx, portMAX_DELAY);
         snap.love = love_live;
-        snap.photo_hearts = (u16)ph_live;
+        for (auto& o : snap.photos) if (const Photo* p = g.photo(o.id)) o.hearts = p->hearts;
         xSemaphoreGive(mx);
         love_job = true;
         if (task) xTaskNotifyGive(task);
@@ -690,9 +713,9 @@ void net_poll(Game& g, uint32_t now) {
     while (xQueueReceive(results, &r, 0) == pdTRUE) {
         if (r.kind == R_ANSWER) g.listen_result(r.answer);
         else if (r.kind == R_CONFIG) g.apply_settings(r.rev, r.page, r.present);
-        else if (r.kind == R_MESSAGE) g.message_arrived((u16)r.rev);
+        else if (r.kind == R_MESSAGE) g.message_arrived((u16)r.rev, r.by, r.answer);
         else if (r.kind == R_HEARTS) g.hearts_arrived((u16)r.rev, (u16)r.present);
-        else if (r.kind == R_PHOTO) g.photo_arrived((u16)r.rev, (const u16*)pbuf[r.present & 1]);
+        else if (r.kind == R_PHOTO) photo_in(g, (u16)r.rev, (u16*)r.present, r.answer);
         else g.settings_synced(r.mark);
     }
 }

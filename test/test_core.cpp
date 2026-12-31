@@ -1701,36 +1701,58 @@ TEST(save_v11_loads_into_v12) {
 // The child's birthday (a made-up date here; the real one is only ever typed on the parent page): on the day,
 // the first quiet moment at home awake, once a year: a cake with a candle per year, Happy Birthday, then her
 // wish. Not the day before or after, not at bedtime; the holiday song gives way to it.
-TEST(the_parents_voice_message) {
+static void past_hello(Game& g) { for (int i = 0; i < 80; i++) { g.screen_on = 1; g.idle_ms = 0; g.tick(100); g.take_sfx(); } }
+static void tap(Game& g, int x, int y) { g.tick(300); g.take_sfx(); g.input(IN_TOUCH, x, y); }   // (after the last tap's bounce)
+static int row_y(int i) { return ROW_Y0 + i * (ROW_H + ROW_GAP) + ROW_H / 2; }
+
+TEST(the_parents_voice_messages) {
     Game g = hatched();
     g.set_wall(at(2026, 3, 10, 10, 0));
-    for (int i = 0; i < 80; i++) { g.screen_on = 1; g.idle_ms = 0; g.tick(100); g.take_sfx(); }   // past her hello
+    past_hello(g);
     CHECK(!g.envelope());
     g.message_arrived(0); CHECK(!g.envelope());    // no such message
-    g.message_arrived(0x8123);                     // the played bit is not the listener's to set
-    EQ(g.s.msg_id, 0x123); CHECK(g.envelope()); CHECK(g.want_save);
+    g.message_arrived(0x8123, "Anne");             // the played bit is not the listener's to set
+    EQ(g.msgs[0].id, 0x123); CHECK(g.envelope()); EQ(g.s.msg_id, 0);
     EQ(g.take_sfx(), SFX_KNOCK);                   // knock knock: something came
     shot(g, "58_voice_message");
     int mid = (MAIL_X0 + MAIL_X1) / 2, y = MAIL_Y0 + MAIL_H / 2;
+    tap(g, mid, y);                                // the letter opens the list
+    EQ(g.panel, PANEL_VOICES); EQ(g.scene, SC_HOME); CHECK(!g.envelope()); EQ(g.take_sfx(), SFX_TAP);
+    g.input(IN_TOUCH, mid, row_y(0)); CHECK(!g.msgs[0].played);   // the opening tap's bounce
     Settings quiet = g.settings(); quiet.v[K_VOLUME] = VOL_OFF;   // volume off: no sound, so not heard yet
     g.apply_settings(g.s.cfg_rev + 1, quiet, 1u << K_VOLUME);
-    g.input(IN_TOUCH, mid, y); g.take_sfx();
-    EQ(g.s.msg_id, 0x123);
+    tap(g, 100, row_y(0)); g.take_sfx();
+    CHECK(!g.msgs[0].played); EQ(g.s.msg_id, 0);
     quiet.v[K_VOLUME] = VOL_NORMAL; g.apply_settings(g.s.cfg_rev + 1, quiet, 1u << K_VOLUME);
-    g.input(IN_TOUCH, mid, y);
-    EQ(g.take_sfx(), SFX_MESSAGE); EQ(g.s.msg_id, 0x123 | MSG_PLAYED);
-    g.input(IN_TOUCH, mid, y);                     // again, as often as she likes; still played
-    EQ(g.take_sfx(), SFX_MESSAGE); EQ(g.s.msg_id, 0x123 | MSG_PLAYED);
-    u8 buf[SAVE_SIZE]; g.save(buf);                // a restart: the id stays, the audio is gone until it comes again
+    int clip = 0;
+    tap(g, 100, row_y(0));
+    EQ(g.take_sfx(0, &clip), SFX_MESSAGE); EQ(clip, 0x123); CHECK(g.msgs[0].played); EQ(g.s.msg_id, 0x123 | MSG_PLAYED);
+    tap(g, 100, row_y(0));                         // again, as often as she likes
+    EQ(g.take_sfx(0, &clip), SFX_MESSAGE); EQ(clip, 0x123);
+    tap(g, 100, row_y(1)); EQ(g.take_sfx(), SFX_NONE);   // an empty row
+    g.message_arrived(0x77, "Baba"); EQ(g.take_sfx(), SFX_KNOCK);
+    g.message_arrived(0x78, "Uzun isimli bir teyze"); EQ(g.take_sfx(), SFX_NONE);   // on top of one not heard yet: no second knock
+    shot(g, "58b_voice_list");
+    tap(g, 100, row_y(1)); EQ(g.take_sfx(0, &clip), SFX_MESSAGE); EQ(clip, 0x77);
+    g.message_arrived(0x79); g.message_arrived(0x79);   // a fourth: the oldest falls off; the same again: nothing
+    EQ(g.msgs[0].id, 0x79); EQ(g.msgs[1].id, 0x78); EQ(g.msgs[2].id, 0x77); CHECK(g.msgs[2].played); CHECK(g.unheard());
+    tap(g, HOUSE_X0 + 20, 40); EQ(g.panel, PANEL_NONE); EQ(g.scene, SC_HOME); CHECK(g.envelope());
+    tap(g, mid, y); g.input(IN_NEXT, 0, 0); EQ(g.panel, PANEL_NONE);   // a button closes it too
+    tap(g, mid, y);
+    for (int i = 0; i < PHOTO_MS / 100 + 2; i++) { g.screen_on = 1; g.idle_ms = 0; g.tick(100); }
+    EQ(g.panel, PANEL_NONE);                       // and it closes by itself
+    // a restart: what she heard last is in the save, the rest the listener tells; oldest first
+    u8 buf[SAVE_SIZE]; g.save(buf);
     Game h; h.init(4); CHECK(h.load(buf, SAVE_SIZE)); h.set_wall(at(2026, 3, 10, 11, 0));
-    for (int i = 0; i < 80; i++) { h.screen_on = 1; h.idle_ms = 0; h.tick(100); h.take_sfx(); }
-    EQ(h.s.msg_id, 0x123 | MSG_PLAYED); CHECK(!h.envelope());
-    h.message_arrived(0x123);                      // the same one again: heard stays heard, no knock
-    CHECK(h.envelope()); EQ(h.s.msg_id, 0x123 | MSG_PLAYED); EQ(h.take_sfx(), SFX_NONE);
-    h.message_arrived(0x77);                       // a new one
-    EQ(h.s.msg_id, 0x77); EQ(h.take_sfx(), SFX_KNOCK);
-    h.set_wall(at(2026, 3, 10, 21, 30));           // at bedtime it arrives silently
-    h.message_arrived(0x78); EQ(h.s.msg_id, 0x78); EQ(h.take_sfx(), SFX_NONE);
+    past_hello(h);
+    EQ(h.s.msg_id, 0x77 | MSG_PLAYED); CHECK(!h.envelope());
+    h.message_arrived(0x77, "Baba"); CHECK(h.envelope()); CHECK(h.msgs[0].played); EQ(h.take_sfx(), SFX_NONE);
+    h.message_arrived(0x78, "", true); CHECK(!h.unheard()); EQ(h.take_sfx(), SFX_NONE);
+    h.message_arrived(0x79); CHECK(h.unheard()); EQ(h.take_sfx(), SFX_KNOCK);
+    EQ(h.s.msg_id, 0x77 | MSG_PLAYED);             // an arrival never takes the mark
+    Game n = hatched(); past_hello(n);
+    n.set_wall(at(2026, 3, 10, 21, 30));           // at bedtime it arrives silently
+    n.message_arrived(0x78); EQ(n.msgs[0].id, 0x78); EQ(n.take_sfx(), SFX_NONE);
 }
 
 TEST(the_parents_hearts) {
@@ -1762,52 +1784,77 @@ TEST(the_parents_hearts) {
     EQ(g.heart_rain, HEART_RAIN_MAX);              // however many came, a minute's worth at most
 }
 
-TEST(the_parents_photo) {
+TEST(the_parents_photos) {
     static u16 px[SCREEN_W * SCREEN_H], fb[SCREEN_W * SCREEN_H];
     for (int y = 0; y < SCREEN_H; y++)              // a gradient, so a wrong row or column shows
         for (int x = 0; x < SCREEN_W; x++) px[y * SCREEN_W + x] = (u16)((x * 31 / SCREEN_W) << 11 | (y * 63 / SCREEN_H) << 5 | 16);
     Game g = hatched();
     g.set_wall(at(2026, 3, 10, 10, 0));
-    for (int i = 0; i < 80; i++) { g.screen_on = 1; g.idle_ms = 0; g.tick(100); g.take_sfx(); }   // past her hello
+    past_hello(g);
     g.photo_arrived(0, px); g.photo_arrived(7, 0); CHECK(!g.mail(MAIL_PHOTO));
     g.photo_arrived(7, px);
-    CHECK(g.mail(MAIL_PHOTO)); EQ(g.take_sfx(), SFX_KNOCK); CHECK(!g.photo_seen);
-    g.photo_arrived(7, px); EQ(g.take_sfx(), SFX_NONE);   // the same again (a restart): nothing new
+    CHECK(g.mail(MAIL_PHOTO)); EQ(g.take_sfx(), SFX_KNOCK); CHECK(g.unseen());
+    g.photo_arrived(7, px); EQ(g.take_sfx(), SFX_NONE); EQ(g.photos[1].id, 0);   // the same again: nothing new
     g.hearts_arrived(9, 4); g.take_sfx();           // hearts too: they sit above it
     EQ(g.mail_row(MAIL_HEARTS), 0); EQ(g.mail_row(MAIL_PHOTO), 1);
     shot(g, "61_photo_frame");
-    int x = (MAIL_X0 + MAIL_X1) / 2;
-    g.input(IN_TOUCH, x, MAIL_Y0 + MAIL_H + 20);
-    CHECK(g.photo_open); CHECK(g.photo_seen); EQ(g.take_sfx(), SFX_CHEER); CHECK(!g.mail(MAIL_PHOTO));
+    int x = (MAIL_X0 + MAIL_X1) / 2, y = MAIL_Y0 + MAIL_H + 20, bx = BOX_X0 + 40, by = BOX_Y0 + 50;
+    tap(g, x, y);                                   // the frame opens the gallery
+    EQ(g.panel, PANEL_PHOTOS); EQ(g.photo_open, 0); CHECK(g.unseen()); EQ(g.take_sfx(), SFX_TAP); CHECK(!g.mail(MAIL_PHOTO));
+    render(g, fb);                                  // the box: the whole photo at a quarter
+    int off = 0;
+    for (int r = 20; r < BOX_H; r++) for (int c = 0; c < BOX_W - 20; c++) {
+        u16 a = fb[(BOX_Y0 + r) * SCREEN_W + BOX_X0 + c], b = px[(r * 4 + 1) * SCREEN_W + c * 4 + 1];
+        off += abs((a >> 11) - (b >> 11)) > 1 || abs((a >> 5 & 63) - (b >> 5 & 63)) > 1 || (a & 31) != 16;
+    }
+    EQ(off, 0);
+    static u16 band[SCREEN_W * SCREEN_H];           // the same picture drawn in bands, as the board does
+    int bad = 0;
+    for (int y0 = 0; y0 < SCREEN_H; y0 += 22) {
+        int y1 = y0 + 22 < SCREEN_H ? y0 + 22 : SCREEN_H;
+        render_band(g, band, y0, y1);
+        for (int i = 0; i < (y1 - y0) * SCREEN_W; i++) bad += band[i] != fb[y0 * SCREEN_W + i];
+    }
+    EQ(bad, 0);
+    for (int i = 0; i < 20; i++) g.tick(50);
+    CHECK(!(g.tick(5) & F_REDRAW));                 // nothing moves: it is not drawn again
+    tap(g, BOX_X0 + BOX_DX + 40, by); EQ(g.photo_open, 0);   // an empty box
+    tap(g, bx, by);
+    EQ(g.photo_open, 7); CHECK(!g.unseen()); EQ(g.take_sfx(), SFX_CHEER);
     render(g, fb);
-    int same = 0; for (int i = 0; i < SCREEN_W * SCREEN_H; i++) same += fb[i] == px[i];
-    EQ(same, SCREEN_W * SCREEN_H);                  // the whole screen is the photo
+    int same = 0; for (int i = HOUSE_Y1 * SCREEN_W; i < SCREEN_W * SCREEN_H; i++) same += fb[i] == px[i];
+    EQ(same, SCREEN_W * (SCREEN_H - HOUSE_Y1));     // the whole screen is the photo (the house on its corner)
+    EQ(fb[0], px[0]);
     render_band(g, fb, 100, 122); EQ(fb[0], px[100 * SCREEN_W]); EQ(fb[21 * SCREEN_W + 367], px[121 * SCREEN_W + 367]);
     shot(g, "62_photo_open");
-    EQ(g.photo_hearts, 0);
-    g.input(IN_TOUCH, 20, 400); EQ(g.photo_hearts, 0);   // the opening tap's bounce: no heart
-    g.tick(300); g.take_sfx();
-    g.input(IN_TOUCH, 20, 400);                     // a tap where the menu is: a heart for the parents, nothing else
-    CHECK(g.photo_open); EQ(g.scene, SC_HOME); EQ(g.take_sfx(), SFX_POP); EQ(g.photo_hearts, 1);
+    g.input(IN_TOUCH, 20, 400); EQ(g.photos[0].hearts, 0);   // the opening tap's bounce: no heart
+    tap(g, 20, 400);                                // a tap where the menu is: a heart for the parents, nothing else
+    EQ(g.photo_open, 7); EQ(g.scene, SC_HOME); EQ(g.take_sfx(), SFX_POP); EQ(g.photos[0].hearts, 1);
     CHECK(g.particles() > 0);
     for (int i = 0; i < 4; i++) { g.input(IN_TOUCH, 100 + i * 40, 200); g.tick(100); }
-    EQ(g.photo_hearts, 5);
+    EQ(g.photos[0].hearts, 5);
     for (int i = 0; i < 5; i++) g.tick(100);
     render(g, fb); same = 0;
-    for (int i = 0; i < SCREEN_W * SCREEN_H; i++) same += fb[i] == px[i];
-    CHECK(same < SCREEN_W * SCREEN_H);              // the hearts rise over the photo
+    for (int i = HOUSE_Y1 * SCREEN_W; i < SCREEN_W * SCREEN_H; i++) same += fb[i] == px[i];
+    CHECK(same < SCREEN_W * (SCREEN_H - HOUSE_Y1));   // the hearts rise over the photo
     shot(g, "63_photo_hearts");
     for (int i = 0; i < PHOTO_MS / 100 - 20; i++) { g.screen_on = 1; g.idle_ms = 0; g.tick(100); }
-    CHECK(g.photo_open);                            // the time runs from the last tap
-    g.input(IN_SELECT, 0, 0);                       // a button puts it away
-    CHECK(!g.photo_open); EQ(g.scene, SC_HOME); EQ(g.take_sfx(), SFX_TAP); EQ(g.photo_hearts, 5);
-    CHECK(g.mail(MAIL_PHOTO));                      // still there to look at again, without its sparkle
-    g.input(IN_TOUCH, x, MAIL_Y0 + MAIL_H + 20); CHECK(g.photo_open);
+    EQ(g.photo_open, 7);                            // the time runs from the last tap
+    g.photo_arrived(8, px); EQ(g.photo_open, 7); EQ(g.photos[1].hearts, 5); EQ(g.photos[0].hearts, 0);   // a new one: she looks on
+    g.input(IN_SELECT, 0, 0);                       // a button: back to the gallery, then home
+    EQ(g.photo_open, 0); EQ(g.panel, PANEL_PHOTOS); EQ(g.take_sfx(), SFX_TAP);
+    g.input(IN_SELECT, 0, 0); EQ(g.panel, PANEL_NONE); CHECK(g.mail(MAIL_PHOTO));
+    tap(g, x, y); tap(g, BOX_X0 + BOX_DX + 40, by); EQ(g.photo_open, 7);
+    tap(g, HOUSE_X0 + 30, 30); EQ(g.photo_open, 0); EQ(g.panel, PANEL_PHOTOS); EQ(g.photos[1].hearts, 5);   // the house too, no heart
+    g.input(IN_TOUCH, HOUSE_X0 + 30, 30); EQ(g.panel, PANEL_PHOTOS);   // (its bounce does not go home)
+    for (int i = 0; i < 7; i++) g.photo_arrived((u16)(20 + i), px, i & 1);
+    EQ(g.photos[8].id, 7); EQ(g.photos[0].id, 26);
+    shot(g, "61b_gallery");
+    tap(g, BOX_X0 + 2 * BOX_DX + 40, BOX_Y0 + 2 * BOX_DY + 50); EQ(g.photo_open, 7);   // the last box
+    g.photo_arrived(30, px);                        // a tenth: the oldest falls off while open, back to the gallery
+    EQ(g.photo_open, 0); EQ(g.panel, PANEL_PHOTOS); CHECK(!g.photo(7)); EQ(g.photos[8].id, 8);
     for (int i = 0; i < PHOTO_MS / 100 + 2; i++) { g.screen_on = 1; g.idle_ms = 0; g.tick(100); }
-    CHECK(!g.photo_open);                           // closes by itself
-    g.input(IN_TOUCH, x, MAIL_Y0 + MAIL_H + 20); CHECK(g.photo_open);
-    g.photo_arrived(8, px); CHECK(!g.photo_open); CHECK(!g.photo_seen);   // a new one: put away, sparkling
-    EQ(g.photo_hearts, 0);                          // and its hearts start again
+    EQ(g.panel, PANEL_NONE);                        // closes by itself
 }
 
 TEST(the_childs_birthday_party) {
@@ -4780,7 +4827,7 @@ int main() {
         T(old_unix_return_time_falls_back), T(album_fills_one_picture_per_cared_day),
         T(garden_grows_with_cared_days), T(dreams_follow_her_day_and_vary),
         T(she_grows_up_and_never_back), T(milestones_celebrate_once), T(birthday_once_a_year),
-        T(warm_reunion_after_a_long_gap), T(save_layout_v6), T(save_v11_loads_into_v12), T(the_childs_birthday_party), T(the_parents_voice_message), T(the_parents_hearts), T(the_parents_photo), T(a_foal_is_drawn_smaller),
+        T(warm_reunion_after_a_long_gap), T(save_layout_v6), T(save_v11_loads_into_v12), T(the_childs_birthday_party), T(the_parents_voice_messages), T(the_parents_hearts), T(the_parents_photos), T(a_foal_is_drawn_smaller),
         T(tricks_learned_over_the_days), T(parent_sets_the_clock), T(parent_sets_the_birthday),
         T(charging_on_the_sun_lounger), T(charging_at_night_and_elsewhere),
         T(bedtime_sways_then_sleeps_on_her_feet), T(put_to_bed_stays_asleep_till_morning), T(bedtime_edges),

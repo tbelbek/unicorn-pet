@@ -9,32 +9,38 @@ token. Everything that needs this Mac's state is here: the one-time pairing code
 Routes (POST unless noted; all need X-Family-Key; all but pair need X-Family-Device: <the phone's token>):
   pair {code, label} -> {token} | 401     GET who -> {label}      GET state -> what the page shows
   heart {n}    voice (body: the recording, X-Audio-Type: demuxer)    photo (body: JPEG)    forget
+  GET voice?id= -> MP3    GET photo?id= -> JPEG: one the toy keeps (the ids are in state), whoever sent it
   GET settings -> the parent page's settings (Oyuncak, Rutinler)    settings {patch} -> saved as from the parent page
   GET routines / routines {slot, routine} (custom.py)    push {subscription} -> this phone's notifications (push.py)
   GET wifi / wifi {add, pass} | {del} -> the toy's WiFi networks (wifi.py)
 """
+import functools
 import hashlib
 import hmac
 import json
 import re
 import secrets
+import struct
 import subprocess
 import threading
 import time
 from datetime import date, datetime, timedelta
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 import parent
 import custom  # noqa: E402
 import push  # noqa: E402
 import wifi  # noqa: E402
 import voicebot
+from voicebot import KEEP_MSGS, held, kept, push_kept, voice
 
 LABEL_MAX = 24
 VOICE_MAX = 2_000_000            # bytes of a browser recording (30 s of Opus or AAC is far less)
 PHOTO_MAX = 1_000_000            # the page sends a 368x448 JPEG (~50 KB): this is a lot of slack
 PHOTO_W, PHOTO_H = 368, 448      # core/unicorn.h SCREEN_W x SCREEN_H
 PHOTO_BYTES = PHOTO_W * PHOTO_H * 2
+KEEP_PHOTOS = 9                  # and PHOTOS there
 MAX_PIXELS = 2_000_000           # a JPEG claiming more is refused before ffmpeg allocates for it
 DEMUXERS = ("matroska", "ogg", "mov")
 SETTINGS = ("lang", "volume", "brightness", "play_min", "break_min", "calm", "shake", "kid_bday", "zone",
@@ -85,6 +91,31 @@ def to_photo(jpeg, timeout=20):
     return r.stdout
 
 
+def _ffmpeg(args, data, timeout=20):
+    r = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", *args, "pipe:1"], input=data,
+                       capture_output=True, timeout=timeout)
+    if r.returncode or not r.stdout:
+        raise ValueError("ffmpeg could not read it")
+    return r.stdout
+
+
+@functools.lru_cache(maxsize=KEEP_MSGS)
+def voice_web(pack):
+    """A message's pack -> MP3 (not every phone's browser plays the toy's Ogg Opus)."""
+    try:
+        clips, _ = voice.unpack(pack)
+    except (AssertionError, struct.error):
+        raise ValueError("not a pack") from None
+    return _ffmpeg(["-f", "ogg", "-i", "pipe:0", "-c:a", "libmp3lame", "-b:a", "64k", "-f", "mp3"], clips[0])
+
+
+@functools.lru_cache(maxsize=KEEP_PHOTOS)
+def photo_web(raw):
+    """A photo as the toy shows it -> JPEG."""
+    return _ffmpeg(["-f", "rawvideo", "-pix_fmt", "rgb565le", "-s", f"{PHOTO_W}x{PHOTO_H}", "-i", "pipe:0",
+                    "-frames:v", "1", "-q:v", "3", "-f", "mjpeg"], raw)
+
+
 def forget(store, h):
     """Unpair a family-page phone (by its token's hash): from the phone itself or the parent page."""
     with store.lock:
@@ -101,6 +132,7 @@ class Family:
         self.host = (cfg.get("family") or {}).get("host", "")
         self.store, self.bot, self.routines = store, bot, routines
         self.dir = Path(cfg["messages"])
+        self.web_lock = threading.Lock()   # one conversion at a time: a page asks for a dozen at once
 
     def device(self, token):
         """The paired phone with this token (its record), else None."""
@@ -134,10 +166,15 @@ class Family:
             s = self.store.load()
         v, t = s.get("voice", {}), s.get("toy", {})
         msg, photo = v.get("msg") or {}, v.get("photo") or {}
+        label = {d["h"]: d["label"] for d in s.get("family", {}).get("devices", [])}
         return {"message": ("dinlendi" if msg.get("replied") else "bekliyor") if msg else None,
                 "hearts": (v.get("hearts") or {}).get("n", 0), "hearts_opened": v.get("hearts_opened"),
                 "photo": ("görüldü" if photo.get("seen") else "bekliyor") if photo else None,
                 "photo_hearts": photo.get("total", 0),
+                "messages": [{"id": m["id"], "by": m.get("by") or "", "at": m.get("at"), "heard": bool(m.get("replied"))}
+                             for m in kept(v, "msg")],
+                "photos": [{"id": p["id"], "by": label.get(p.get("by"), ""), "at": p.get("at"),
+                            "seen": bool(p.get("seen")), "hearts": p.get("total", 0)} for p in kept(v, "photo")],
                 "push_key": push.b64u(push.raw_public(self.vapid)) if self.vapid else None,
                 "toy": {"last_seen": seen_epoch(t.get("last_seen")), "plugged": t.get("plugged"),
                         "battery": t.get("battery")}}
@@ -171,18 +208,37 @@ class Family:
         with self.store.lock:
             state = self.store.load()
             v = state.setdefault("voice", {})
-            old = v.get("photo") or {}
-            taken = {old.get("id"), v.get("toy_photo"), v.get("toy_photo_seen")}
+            taken = {p["id"] for p in kept(v, "photo")} | {v.get("toy_photo"), v.get("toy_photo_seen"), *v.get("toy_photos", [])}
             pid = next(i for i in iter(lambda: secrets.randbelow(0x7FFF) + 1, None) if i not in taken)
             f = self.dir / f"photo-{pid}.rgb"
             tmp = f.with_suffix(".tmp")
             tmp.write_bytes(raw)
             tmp.replace(f)
-            v["photo"] = {"id": pid, "at": int(time.time()), "seen": False, "by": by}   # by: the sender's hash
+            gone = push_kept(v, "photo", {"id": pid, "at": int(time.time()), "seen": False, "by": by}, KEEP_PHOTOS)
+                                           # by: the sender's hash
             self.store.save(state)
-        if old.get("id"):
-            (self.dir / f"photo-{old['id']}.rgb").unlink(missing_ok=True)
+        for p in gone:
+            (self.dir / f"photo-{p['id']}.rgb").unlink(missing_ok=True)
         return pid
+
+    def media(self, h, op):
+        """GET voice / photo ?id=: one of the kept ones, as a browser plays or shows it."""
+        try:
+            i = int(parse_qs(urlsplit(h.path).query).get("id", [""])[0])
+        except ValueError:
+            return h.send(400, {"error": "id"})
+        with self.store.lock:
+            st = self.store.load()
+            data = self.bot.message(st, i) if op == "voice" else photo_file(st, i, self.dir)
+        if data is None:
+            return h.send(404, {"error": "gone"})
+        try:
+            with self.web_lock:
+                out = voice_web(data) if op == "voice" else photo_web(data)
+        except (ValueError, subprocess.TimeoutExpired) as e:
+            log(f"{op} to the page failed: {type(e).__name__}")
+            return h.send(422, {"error": "unreadable"})
+        h.send(200, body=out, ctype="audio/mpeg" if op == "voice" else "image/jpeg")
 
     def route(self, h, op):
         """The listener's /family/<op> (h: its handler, for headers, body() and send())."""
@@ -208,6 +264,8 @@ class Family:
             return h.send(200, {"label": who["label"]})
         if op == "state":
             return h.send(200, {"label": who["label"], **self.summary()})
+        if op in ("voice", "photo") and h.command == "GET":
+            return self.media(h, op)
         if op == "settings" and h.command == "GET":
             with self.store.lock:
                 st = self.store.load()
@@ -307,7 +365,7 @@ class Family:
                 log(f"voice failed: {type(e).__name__}")
                 return h.send(422, {"error": "could not read the recording"})
             log(f"voice from {who['label']}")
-            return h.send(200, {"ok": True, "id": self.bot.keep(pack, None, None)})
+            return h.send(200, {"ok": True, "id": self.bot.keep(pack, None, None, who["label"])})
         if op == "photo":
             data = h.body(PHOTO_MAX)
             if data is None:
@@ -341,41 +399,46 @@ class Family:
 
 
 def photo_hearts(state, body):
-    """Inside /v1/status (store lock held): her taps on the photo since the last report. The toy counts in RAM,
-    so a count that went down is a restart: what it has now is all new. Returns (sender's push subscription,
-    total so far, photo id) when there is news for a sender who turned notifications on, else None."""
-    p = (state.get("voice") or {}).get("photo")
-    n = body.get("photo_hearts")
-    if not p or body.get("photo") != p["id"] or type(n) is not int or not 0 <= n <= 9999:
-        return None
-    last = p.get("last", 0)
-    if n == last:
-        return None
-    new = n - last if n > last else n
-    p["last"], p["total"] = n, p.get("total", 0) + new
-    if not new:
-        return None
-    sub = next((d.get("push") for d in state.get("family", {}).get("devices", []) if d["h"] == p.get("by")), None)
-    return (sub, p["total"], p["id"]) if sub else None
+    """Inside /v1/status (store lock held): her taps on the photos since the last report. The toy counts in RAM,
+    so a count that went down is a restart: what it has now is all new. Returns [(sender's push subscription,
+    total so far, photo id)], one for each photo with news for a sender who turned notifications on."""
+    toy = held(body, "photos")
+    if toy is None:                        # older firmware: the newest one only
+        toy = {body.get("photo"): {"hearts": body.get("photo_hearts")}}
+    news = []
+    for p in kept(state.get("voice") or {}, "photo"):
+        n = toy.get(p["id"], {}).get("hearts")
+        last = p.get("last", 0)
+        if type(n) is not int or not 0 <= n <= 9999 or n == last:
+            continue
+        new = n - last if n > last else n
+        p["last"], p["total"] = n, p.get("total", 0) + new
+        sub = next((d.get("push") for d in state.get("family", {}).get("devices", []) if d["h"] == p.get("by")), None)
+        if new and sub:
+            news.append((sub, p["total"], p["id"]))
+    return news
 
 
 def photo_status(state, body):
-    """Inside /v1/status (store lock held): what the reply adds for the photo."""
+    """Inside /v1/status (store lock held): what the reply adds for the photos."""
     v = state.setdefault("voice", {})
-    have, seen = body.get("photo"), body.get("photo_seen")
+    toy, have, seen = held(body, "photos"), body.get("photo"), body.get("photo_seen")
+    if toy is not None:
+        v["toy_photos"] = list(toy)
     if type(have) is int and 0 <= have <= 0x7FFF:
         v["toy_photo"] = have
     if type(seen) is int and 0 <= seen <= 0x7FFF:
         v["toy_photo_seen"] = seen
-    p = v.get("photo")
-    if not p:
-        return {}
-    if type(seen) is int and seen == p["id"]:
-        p["seen"] = True
-    return {"photo": p["id"]} if have != p["id"] else {}
+    photos = kept(v, "photo")
+    for p in photos:
+        if (toy or {}).get(p["id"], {}).get("seen") is True or (type(seen) is int and seen == p["id"]):
+            p["seen"] = True
+    if toy is not None:                    # oldest first: the toy puts each at the front of its gallery
+        new = [{"id": p["id"], "seen": bool(p.get("seen"))} for p in reversed(photos) if p["id"] not in toy]
+        return {"photos": new} if new else {}
+    return {"photo": photos[0]["id"]} if photos and have != photos[0]["id"] else {}   # older firmware
 
 
 def photo_file(state, pid, msg_dir):
-    p = state.get("voice", {}).get("photo") or {}
-    f = Path(msg_dir) / f"photo-{p.get('id')}.rgb"
-    return f.read_bytes() if p and p["id"] == pid and f.is_file() else None
+    f = Path(msg_dir) / f"photo-{pid}.rgb"
+    return f.read_bytes() if any(p["id"] == pid for p in kept(state.get("voice", {}), "photo")) and f.is_file() else None

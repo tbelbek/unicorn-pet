@@ -193,7 +193,7 @@ int Game::take_sfx(int* line, int* clip) {
     bool q = quiet();
     int id = q ? (int)SFX_NONE : (int)sfx;
     if (line) *line = q ? (int)V_NONE : (int)voice;
-    if (clip) *clip = q ? -1 : sfx == SFX_SAY ? (lclip ? lclip - 1 : -1) : !rclip ? -1 : rclip - 1;
+    if (clip) *clip = q ? -1 : sfx == SFX_SAY ? (lclip ? lclip - 1 : -1) : sfx == SFX_MESSAGE ? (int)msg_say : !rclip ? -1 : rclip - 1;
     sfx = voice = 0;
     rclip = lclip = 0;
     return id;
@@ -326,10 +326,10 @@ void Game::check_poll() {
 }
 
 bool Game::mail(int m) const {
-    if (scene != SC_HOME || !screen_on || party) return false;
-    if (m == MAIL_VOICE) return msg_ready && (s.msg_id & MSG_ID_MAX);
+    if (scene != SC_HOME || !screen_on || party || panel) return false;
+    if (m == MAIL_VOICE) return msgs[0].id;
     if (m == MAIL_HEARTS) return hearts_id && !hearts_seen;
-    return m == MAIL_PHOTO && photo && photo_id && !photo_open;
+    return m == MAIL_PHOTO && photos[0].id;
 }
 
 int Game::mail_row(int m) const {
@@ -356,26 +356,106 @@ void Game::hearts_arrived(u16 id, u16 n) {
     if (knock && scene == SC_HOME && screen_on && !bedtime() && !party) cue(SFX_KNOCK);
 }
 
-void Game::photo_arrived(u16 id, const u16* px) {
-    id &= PHOTO_ID_MAX;
-    if (!id || !px || id == photo_id) return;
-    photo = px;
-    photo_id = id;
-    photo_seen = photo_open = 0;
-    photo_hearts = 0;
-    dirty = 1;
-    if (scene == SC_HOME && screen_on && !bedtime() && !party) cue(SFX_KNOCK);
+const Photo* Game::photo(u16 id) const {
+    for (const Photo& p : photos) if (id && p.id == id) return &p;
+    return 0;
 }
 
-void Game::message_arrived(u16 id) {
+bool Game::unheard() const {
+    for (const VoiceMsg& m : msgs) if (m.id && !m.played) return true;
+    return false;
+}
+
+bool Game::unseen() const {
+    for (const Photo& p : photos) if (p.id && !p.seen) return true;
+    return false;
+}
+
+void Game::photo_arrived(u16 id, const u16* px, bool seen) {
+    id &= PHOTO_ID_MAX;
+    if (!id || !px || photo(id)) return;
+    bool knock = !seen && !unseen();       // several at once (or on top of unopened ones): one knock
+    if (photo_open && photo_open == photos[PHOTOS - 1].id) photo_open = 0;   // the oldest falls off: back to the gallery
+    for (int i = PHOTOS - 1; i > 0; i--) photos[i] = photos[i - 1];
+    photos[0].px = px;
+    photos[0].id = id;
+    photos[0].hearts = 0;
+    photos[0].seen = seen;
+    dirty = 1;
+    if (knock && scene == SC_HOME && screen_on && !bedtime() && !party) cue(SFX_KNOCK);
+}
+
+void Game::message_arrived(u16 id, const char* by, bool played) {
     id &= MSG_ID_MAX;
     if (!id) return;
-    msg_ready = 1;
+    for (const VoiceMsg& m : msgs) if (m.id == id) return;
+    if (s.msg_id == (id | MSG_PLAYED)) played = true;   // heard, and the listener did not get to know before a restart
+    bool knock = !played && !unheard();
+    for (int i = VOICES - 1; i > 0; i--) msgs[i] = msgs[i - 1];
+    VoiceMsg& m = msgs[0];
+    m.id = id;
+    m.played = played;
+    int n = 0;
+    for (; by && by[n] && n < BY_MAX - 1; n++) m.by[n] = by[n];   // (the listener cuts it at a whole character)
+    m.by[n] = 0;
     dirty = 1;
-    if (id == (s.msg_id & MSG_ID_MAX)) return;   // the one she has, again after a restart: heard stays heard
-    s.msg_id = id;
-    want_save = 1;
-    if (scene == SC_HOME && screen_on && !bedtime() && !party) cue(SFX_KNOCK);   // knock knock: something came
+    if (knock && scene == SC_HOME && screen_on && !bedtime() && !party) cue(SFX_KNOCK);   // knock knock: something came
+}
+
+void Game::show_panel(u8 p) {
+    panel = p;
+    photo_open = 0;
+    panel_at = panel_opened = stamp();
+    dirty = 1;
+}
+
+int Game::panel_item(int x, int y) const {
+    if (panel == PANEL_VOICES)
+        for (int i = 0; i < VOICES; i++) {
+            int y0 = ROW_Y0 + i * (ROW_H + ROW_GAP);
+            if (msgs[i].id && x >= ROW_X0 && x < ROW_X1 && y >= y0 && y < y0 + ROW_H) return i;
+        }
+    if (panel == PANEL_PHOTOS)
+        for (int i = 0; i < PHOTOS; i++) {
+            int x0 = BOX_X0 + i % 3 * BOX_DX, y0 = BOX_Y0 + i / 3 * BOX_DY;
+            if (photos[i].id && x >= x0 && x < x0 + BOX_W && y >= y0 && y < y0 + BOX_H) return i;
+        }
+    return -1;
+}
+
+// The list of voice messages, the gallery, or a photo of it on the whole screen. The house or a button goes one back.
+void Game::panel_input(int type, int x, int y) {
+    bool touch = type == IN_TOUCH;
+    if (!touch && type != IN_SELECT && type != IN_NEXT) return;
+    if (touch && since(panel_opened) < 300) return;   // the bounce of the tap that opened it
+    panel_at = stamp();                    // it stays open while she taps
+    dirty = 1;
+    if (!touch || (x >= HOUSE_X0 && y <= HOUSE_Y1)) {
+        show_panel(photo_open ? PANEL_PHOTOS : PANEL_NONE);
+        cue(SFX_TAP);
+        return;
+    }
+    if (photo_open) {                      // a tap is a heart for the parents
+        for (Photo& p : photos) if (p.id == photo_open && p.hearts < PHOTO_HEARTS_MAX) p.hearts++;
+        burst(P_HEART, x, y, 3);
+        cue(SFX_POP);
+        return;
+    }
+    int i = panel_item(x, y);
+    if (i < 0) return;
+    if (panel == PANEL_PHOTOS) {
+        photo_open = photos[i].id;
+        photos[i].seen = 1;                // the listener hears it with the next status
+        panel_opened = stamp();
+        cue(SFX_CHEER);
+        return;
+    }
+    msg_say = msgs[i].id;
+    cue(SFX_MESSAGE);                      // the board plays it (again, as often as she likes)
+    if (quiet()) return;                   // no sound: not heard yet
+    msgs[i].played = 1;                    // the listener tells the parents
+    u16 heard = (u16)(msg_say | MSG_PLAYED);
+    if (s.msg_id != heard) { s.msg_id = heard; want_save = 1; }
 }
 
 bool Game::kid_birthday() const {          // today is the child's birthday (29 February: the 28th in other years)
@@ -1872,16 +1952,8 @@ void Game::input(int type, int x, int y) {
         go(SC_HOME);
         [[fallthrough]];
     case SC_HOME:
-        if (photo_open) {                  // a tap sends a heart to the parents; a button puts the photo away
-            if (type == IN_TOUCH && since(photo_opened) >= 300) {   // (not the tap that opened it)
-                if (photo_hearts < PHOTO_HEARTS_MAX) photo_hearts++;
-                burst(P_HEART, x, y, 3);
-                photo_at = stamp();        // it stays open while she taps
-                cue(SFX_POP);
-                dirty = 1;
-            } else if (type == IN_SELECT || type == IN_NEXT) { photo_open = 0; dirty = 1; cue(SFX_TAP); }
-            break;
-        }
+        if (panel && !photo_open && play_ms >= play_limit_ms()) panel = PANEL_NONE;   // time's up, below
+        if (panel) { panel_input(type, x, y); break; }
         if (play_ms >= play_limit_ms()) { if (bedtime()) doze(true); else start_leave(); break; }   // time's up
         if (type == IN_NEXT) {
             menu = (u8)((menu + 1) % MENU_COUNT);
@@ -1911,14 +1983,11 @@ void Game::input(int type, int x, int y) {
                 cue(SFX_CHEER);
                 dirty = 1;
             } else if (mail_at(x, y) == MAIL_PHOTO) {
-                photo_open = photo_seen = 1;   // the listener hears it with the next status
-                photo_at = photo_opened = stamp();
-                cue(SFX_CHEER);
-                dirty = 1;
+                show_panel(PANEL_PHOTOS);
+                cue(SFX_TAP);
             } else if (mail_at(x, y) == MAIL_VOICE) {
-                cue(SFX_MESSAGE);          // the board plays the parents' message (again, as often as she likes)
-                if (!quiet() && !(s.msg_id & MSG_PLAYED)) { s.msg_id |= MSG_PLAYED; want_save = 1; }   // heard: the listener tells them
-                dirty = 1;
+                show_panel(PANEL_VOICES);
+                cue(SFX_TAP);
             } else if (x >= PET_X0 + pet_x && x <= PET_X1 + pet_x && y >= PET_Y0 && y <= PET_Y1) {
                 pet();
             }
@@ -2005,7 +2074,7 @@ void Game::input(int type, int x, int y) {
 
 void Game::step() {
     bool changed = false;
-    if (photo_open && (scene != SC_HOME || !screen_on || since(photo_at) >= PHOTO_MS)) { photo_open = 0; dirty = 1; }
+    if (panel && (scene != SC_HOME || !screen_on || since(panel_at) >= PHOTO_MS)) show_panel(PANEL_NONE);
     if (heart_rain) {                      // the parents' hearts rise over the screen, two at a time
         int k = heart_rain < 2 ? heart_rain : 2;
         burst(P_HEART, 40 + (int)(crandom() % 288), 300 + (int)(crandom() % 60), k);
@@ -2015,6 +2084,7 @@ void Game::step() {
         Part& p = part[i];
         if (p.kind == P_NONE) continue;
         changed = true;
+        dirty = 1;                         // (the last one's going too: an open photo is a still picture)
         p.x = (i16)(p.x + p.vx * 2);
         p.y = (i16)(p.y + p.vy * 2);
         if (p.kind == P_CRUMB || p.kind == P_CONFETTI) { if (p.vy < 6) p.vy++; }       // gravity
@@ -2539,7 +2609,7 @@ u32 Game::tick(u32 dt) {
         // render() interpolates between steps (acc_ms), so anything that moves wants a fresh
         // frame on every call; the info screen is a still picture
         // the update page while flash is written: only when the progress moves (writes stall PSRAM)
-        bool still = scene == SC_INFO ||
+        bool still = scene == SC_INFO || (scene == SC_HOME && panel) ||   // (nine photos in PSRAM: not 30 times a second)
                      (scene == SC_SETTINGS && set_page == PG_UPDATE && update_stage >= UST_DOWNLOADING &&
                       update_stage <= UST_RESTARTING);
         if (dirty || !still) { flags |= F_REDRAW; dirty = 0; }

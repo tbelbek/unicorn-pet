@@ -19,6 +19,7 @@ bool store_custom(up::Custom* table, uint16_t* ver, Pack* clips);   // false: no
 
 void store_begin();                       // setup(): mount the card and LittleFS, read config.json
 void store_load_packs();                  // after the first frame: the packs into PSRAM, in a task
+bool store_ready();                       // they are loaded (or absent): the memory left is anyone's
 bool store_pack(int which, Pack* out);    // false: absent, damaged, or still loading
 bool store_conf(ListenerConf* out);       // false: no config.json (no listener)
 const char* store_where();                // "SD", "LittleFS" or "-" (serial log)

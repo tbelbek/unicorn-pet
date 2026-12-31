@@ -227,9 +227,13 @@ static void sound(bool dark, bool asleep, u32 dt) {
         RULE(!dark, "a letter said in the dark");
         clip = -1;                         // (the routine rules below are about routine clips)
     }
-    RULE(!G.photo_open || (G.scene == SC_HOME && G.photo), "a photo open away from home");
-    RULE(G.photo_hearts <= PHOTO_HEARTS_MAX && (G.photo || !G.photo_hearts), "hearts for a photo that is not there");
-    if (sfx == SFX_MESSAGE) RULE(G.scene == SC_HOME && G.msg_ready && (G.s.msg_id & MSG_PLAYED), "a voice message she did not tap");
+    RULE(!G.photo_open || (G.panel == PANEL_PHOTOS && G.photo(G.photo_open)), "a photo open that is not there");
+    if (sfx == SFX_MESSAGE) {
+        bool has = false;
+        for (auto& m : G.msgs) has |= m.id == clip && m.played;
+        RULE(G.scene == SC_HOME && G.panel == PANEL_VOICES && has, "a voice message she did not tap");
+        clip = -1;                         // (its id: the rules below are about routine clips)
+    }
     RULE((clip < R_CLIPS || (G.has_custom && clip < R_CLIPS + C_CLIPS)) && (clip < 0 || G.has_routines),
          "a routine clip that is not there");
     if (trace) std::printf("  %llu sfx %d line %d (clock %u voice_at %u)\n", S.real, sfx, line, G.clock_ms, G.voice_at);
@@ -421,7 +425,7 @@ static void input(int type, int x = 0, int y = 0) {
     u16 msg = G.s.msg_id;
     bool quiet = G.quiet();
     G.input(type, x, y);
-    if (!(msg & MSG_PLAYED) && G.s.msg_id == (msg | MSG_PLAYED)) RULE(!quiet, "a voice message counted as heard in silence");
+    if (G.s.msg_id != msg) RULE(!quiet, "a voice message counted as heard in silence");
     S.input_at = S.lit_at = S.now;
     RULE(!night || G.scene == SC_SLEEP || G.scene == SC_SETTINGS, "woken up in the night window");
     if (!was && G.scene == SC_SETTINGS) RULE(S.parent, "settings opened by a touch or a button");
@@ -573,7 +577,7 @@ static void page_sync() {
     G.apply_settings(S.page_rev, p, (u32)S.r.next());   // all 32 bits: K_KID_BDAY is bit 16
     if (S.r.pm(800)) G.settings_synced(sent);
     if (S.r.pm(150)) G.message_arrived((u16)S.r.next());   // a voice message came with the status reply
-    if (S.r.pm(60)) { static u16 px[2][SCREEN_W * SCREEN_H]; G.photo_arrived((u16)S.r.next(), px[S.r.next() & 1]); }
+    if (S.r.pm(60)) { static u16 px[2][SCREEN_W * SCREEN_H]; G.photo_arrived((u16)S.r.next(), px[S.r.next() & 1], S.r.next() & 1); }
     if (S.r.pm(60)) G.hearts_arrived((u16)S.r.next(), (u16)(S.r.next() % 1200));
     if (S.r.pm(300)) {                     // a new custom.bin: some slots, some nonsense, or gone; reworded or not
         S.has_tab = !S.r.pm(150);

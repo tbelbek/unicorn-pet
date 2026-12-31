@@ -47,3 +47,13 @@ td small { display: block; color: #8a6b8f; }
 #addcustom { width: 100%; margin-top: 10px; }
 #customform { margin-top: 12px; }
 #customform .range button { flex: 1; }
+.row .grow { flex: 1; }
+.play { width: 48px; padding: 10px 0; }
+.gallery { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 12px; }
+.photo { padding: 0; aspect-ratio: 368 / 448; background: #ffe0ef; overflow: hidden; border: 3px solid transparent; }
+.photo.new { border-color: #ffc400; }
+.photo img { display: block; width: 100%; height: 100%; object-fit: cover; }
+dialog { border: 0; border-radius: 18px; padding: 12px; max-width: min(92vw, 400px); text-align: center; }
+dialog::backdrop { background: #3a2140cc; }
+dialog img { display: block; width: 100%; max-height: 72vh; object-fit: contain; border-radius: 12px; }
+dialog button { margin-top: 10px; width: 100%; }

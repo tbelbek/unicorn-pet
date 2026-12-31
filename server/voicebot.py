@@ -4,7 +4,7 @@ A parent pairs a phone once with the one-time code the parent page shows (Oyunca
 a voice message (at most 30 s) to the bot. It becomes a one-clip UPO1 pack (tools/voice.py's format and Opus
 settings) in the listener's data folder; the toy's next /v1/status reply offers it, the toy fetches
 GET /v1/message and shows an envelope; when she has listened to it, her status says so and the bot answers
-"Dinlendi" under the parent's message. A newer message replaces the one before.
+"Dinlendi" under the parent's message. The last KEEP_MSGS are kept, a newer one pushes the oldest out.
 
 No child's name in anything the bot says: bot messages are not end-to-end encrypted. The token is part of every
 Telegram URL, so errors are logged by kind only.
@@ -30,6 +30,8 @@ MAX_PACK = 96 * 1024        # fw/src/audio.h AUDIO_MESSAGE_MAX
 PAIR_S = 600                # a pairing code lives 10 minutes
 WRONG_MAX, WRONG_WINDOW_S = 20, 3600   # wrong codes from anyone, per hour: then codes are not even checked
 MSG_ID_MAX = 0x7FFF         # core/unicorn.h
+KEEP_MSGS = 3               # and VOICES there
+BY_BYTES = 24               # and BY_MAX
 
 T_PAIRED = "Eşleşti. Artık sesli mesaj gönderebilirsiniz (en fazla 30 saniye); oyuncağa iletirim."
 T_NEW_PHONE = "Bilginize: yeni bir telefon bu bota eşleşti."
@@ -75,6 +77,26 @@ def to_pack(data, fmt="ogg", timeout=30):
     if len(pack) > MAX_PACK:
         raise ValueError("too big for the toy")
     return pack
+
+
+def kept(v, key):
+    """state["voice"]'s messages ("msg") or photos ("photo"), newest first: v[key], then the older ones."""
+    return [x for x in [v.get(key), *v.get(f"old_{key}s", [])] if x]
+
+
+def push_kept(v, key, new, most):
+    """new to the front. -> the ones that fell off (their files can go)."""
+    all_ = [new, *kept(v, key)]
+    v[key], v[f"old_{key}s"] = all_[0], all_[1:most]
+    return all_[most:]
+
+
+def held(body, key):
+    """What the toy reports of "messages" / "photos": {id: its entry}, or None (older firmware: one id only)."""
+    items = body.get(key)
+    if not isinstance(items, list):
+        return None
+    return {x["id"]: x for x in items if isinstance(x, dict) and type(x.get("id")) is int}
 
 
 class VoiceBot:
@@ -232,7 +254,7 @@ class VoiceBot:
         except Exception as e:  # noqa: BLE001
             log(f"voice failed: {type(e).__name__}")
             return self.say(chat, T_FAILED)
-        self.keep(pack, chat, mid)
+        self.keep(pack, chat, mid, m["from"].get("first_name"))
 
     def _download(self, file_id, tries=2):
         """getFile + the file; a dropped connection is tried once more (a blip cost a message once)."""
@@ -244,23 +266,25 @@ class VoiceBot:
                     raise
                 time.sleep(self.retry_pause)
 
-    def keep(self, pack, chat, mid):
+    def keep(self, pack, chat, mid, by=None):
+        """by: the sender's name, shown on the toy."""
         self.dir.mkdir(parents=True, exist_ok=True)
         with self.store.lock:
             state = self.store.load()
             v = state.setdefault("voice", {})
-            old = v.get("msg") or {}
-            taken = {old.get("id"), v.get("toy_has"), v.get("toy_played")}   # never "heard" before it is
+            taken = {m["id"] for m in kept(v, "msg")} | {v.get("toy_has"), v.get("toy_played"), *v.get("toy_msgs", [])}   # never "heard" before it is
             mid_new = next(i for i in iter(lambda: secrets.randbelow(MSG_ID_MAX) + 1, None) if i not in taken)
             f = self.dir / f"{mid_new}.bin"
             tmp = f.with_suffix(".tmp")
             tmp.write_bytes(pack)
             tmp.replace(f)
-            v["msg"] = {"id": mid_new, "chat": chat, "reply_to": mid, "at": int(time.time()), "replied": False}
+            by = str(by or "").encode()[:BY_BYTES].decode(errors="ignore")   # (never half a character)
+            gone = push_kept(v, "msg", {"id": mid_new, "chat": chat, "reply_to": mid, "at": int(time.time()),
+                                        "replied": False, "by": by}, KEEP_MSGS)
             plugged = state["toy"].get("plugged")
             self.store.save(state)
-        if old.get("id"):
-            (self.dir / f"{old['id']}.bin").unlink(missing_ok=True)
+        for m in gone:
+            (self.dir / f"{m['id']}.bin").unlink(missing_ok=True)
         log(f"message {mid_new}: {len(pack)} bytes")
         if chat is not None:               # (from the family page: it shows the state itself)
             self.say(chat, T_GOT + (T_BATTERY if plugged is False else ""), mid)
@@ -293,15 +317,23 @@ class VoiceBot:
         played = body.get("message_played")
         if type(played) is int:            # (not True, which == 1)
             v["toy_played"] = played
-        msg = v.get("msg")
-        if not msg:
-            return extra
-        if type(played) is int and played == msg["id"] and not msg.get("replied"):
-            msg["replied"] = True
-            if msg.get("chat") is not None:   # (a voice note from the family page has no chat)
-                self.say(msg["chat"], T_HEARD, msg.get("reply_to"))
-        if have != msg["id"]:
-            extra["message"] = msg["id"]
+        toy = held(body, "messages")
+        if toy is not None:
+            v["toy_msgs"] = list(toy)
+        msgs = kept(v, "msg")
+        for msg in msgs:
+            heard = (toy or {}).get(msg["id"], {}).get("played") is True or (type(played) is int and played == msg["id"])
+            if heard and not msg.get("replied"):
+                msg["replied"] = True
+                if msg.get("chat") is not None:   # (a voice note from the family page has no chat)
+                    self.say(msg["chat"], T_HEARD, msg.get("reply_to"))
+        if toy is not None:                # oldest first: the toy puts each at the front of its list
+            new = [{"id": m["id"], "by": m.get("by") or "", "played": bool(m.get("replied"))}
+                   for m in reversed(msgs) if m["id"] not in toy]
+            if new:
+                extra["messages"] = new
+        elif msgs and have != msgs[0]["id"]:   # older firmware: the newest one only
+            extra["message"] = msgs[0]["id"]
         return extra
 
     def _hearts(self, v, body):
@@ -317,7 +349,6 @@ class VoiceBot:
         return {"hearts": {"id": h["id"], "n": h["n"]}} if h and have != h["id"] else {}
 
     def message(self, state, mid):
-        """GET /v1/message?id=: the pack, or None (gone: a newer one replaced it)."""
-        msg = state.get("voice", {}).get("msg") or {}
-        f = self.dir / f"{msg.get('id')}.bin"
-        return f.read_bytes() if msg and msg["id"] == mid and f.is_file() else None
+        """GET /v1/message?id=: the pack, or None (gone: newer ones pushed it out)."""
+        f = self.dir / f"{mid}.bin"
+        return f.read_bytes() if any(m["id"] == mid for m in kept(state.get("voice", {}), "msg")) and f.is_file() else None

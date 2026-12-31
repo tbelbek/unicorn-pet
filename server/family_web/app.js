@@ -1,6 +1,7 @@
 // The family page: pair once, then voice / hearts / photo for the toy. No libraries, no inline script (CSP).
 "use strict";
 const $ = (id) => document.getElementById(id);
+const el = (tag, props) => Object.assign(document.createElement(tag), props);
 const W = 368, H = 448, REC_MAX_MS = 30000;
 
 function flash(text) {
@@ -34,6 +35,7 @@ function show(paired) {
   $("app").hidden = !paired;
   $("gear").hidden = !paired;
   $("settings").hidden = true;
+  if (!paired) { drawVoices([]); drawPhotos([]); }   // nothing of the family's stays on a phone taken off
 }
 
 function ago(t) {
@@ -55,12 +57,113 @@ async function refresh() {
   $("photostate").textContent = (s.photo === "görüldü" ? "Son fotoğraf görüldü ✓"
                               : s.photo === "bekliyor" ? "Son fotoğraf görülmeyi bekliyor…" : "") +
                               (s.photo_hearts ? " · " + s.photo_hearts + " kalp ❤️" : "");
+  drawVoices(s.messages || []);
+  drawPhotos(s.photos || []);
   pushKey = s.push_key;
   notifyState();
   const t = s.toy || {};
   $("toy").textContent = "Oyuncak en son " + ago(t.last_seen) + " göründü" +
     (t.plugged === false ? " · pilde: ekranı açılınca alır" : t.plugged ? " · şarjda" : "");
 }
+
+// -- what the toy keeps: the last voices and photos, everyone's. A file is fetched once (as a blob: the page is
+// no-store, and iOS only plays what is already there when the button is tapped); a poll changes the texts only.
+const files = {};                            // "voice/12" -> its blob URL ("" while on its way)
+function keepFiles(kind, ids) {
+  for (const k of Object.keys(files)) if (k.startsWith(kind + "/") && !ids.includes(Number(k.split("/")[1]))) {
+    if (files[k]) URL.revokeObjectURL(files[k]);
+    delete files[k];
+  }
+}
+async function load(kind, id, node, ready) {
+  const k = kind + "/" + id;
+  if (k in files) return;
+  files[k] = "";
+  try {
+    const r = await fetch("/api/" + kind + "?id=" + id, { credentials: "same-origin" });
+    if (!r.ok) throw new Error();
+    const url = URL.createObjectURL(await r.blob());
+    if (!(k in files) || !node.isConnected) { URL.revokeObjectURL(url); return; }
+    files[k] = url;
+    ready(url);
+  } catch (e) { delete files[k]; }           // the Mac asleep: the next poll tries again
+}
+function nodesFor(box, items, make) {        // the same ids: the same nodes, so a playing voice plays on
+  const ids = items.map((x) => x.id).join();
+  if (box.dataset.ids !== ids) {
+    const old = Object.fromEntries([...box.children].map((n) => [n.dataset.id, n]));
+    box.replaceChildren(...items.map((x) => {
+      const n = old[x.id] || make(x);
+      n.dataset.id = x.id;
+      return n;
+    }));
+    box.dataset.ids = ids;
+  }
+  return [...box.children];
+}
+const player = new Audio();
+let playing = null;
+function stopVoice() {
+  player.pause();
+  if (playing) playing.textContent = "▶";
+  playing = null;
+}
+player.addEventListener("ended", stopVoice);
+function drawVoices(list) {
+  keepFiles("voice", list.map((m) => m.id));
+  const rows = nodesFor($("voices"), list, (m) => {
+    const row = el("div", { className: "row" });
+    const b = el("button", { type: "button", className: "soft play", textContent: "▶", disabled: true });
+    b.setAttribute("aria-label", "Dinle");
+    b.addEventListener("click", () => {
+      const mine = playing === b;
+      stopVoice();
+      if (mine) return;
+      player.src = files["voice/" + m.id];
+      playing = b;
+      b.textContent = "■";
+      player.play().catch(() => { if (playing === b) { stopVoice(); flash("Ses çalınamadı."); } });
+    });
+    row.append(b, el("span", { className: "grow" }));
+    return row;
+  });
+  if (playing && !playing.isConnected) stopVoice();
+  list.forEach((m, i) => {
+    rows[i].lastChild.textContent = [m.by || "Sesli mesaj", ago(m.at), m.heard ? "dinlendi ✓" : "bekliyor"].join(" · ");
+    load("voice", m.id, rows[i], () => { rows[i].firstChild.disabled = false; });
+  });
+}
+let photos = [], open = 0;
+const caption = (p) => [p.by, ago(p.at), p.seen ? "görüldü ✓" : "bekliyor", p.hearts && p.hearts + " kalp ❤️"].filter(Boolean).join(" · ");
+function drawPhotos(list) {
+  photos = list;
+  keepFiles("photo", list.map((p) => p.id));
+  const boxes = nodesFor($("gallery"), list, (p) => {
+    const b = el("button", { type: "button", className: "photo", disabled: true });
+    b.append(el("img", { alt: "", hidden: true }));
+    b.addEventListener("click", () => {
+      open = p.id;
+      $("big").src = files["photo/" + p.id];
+      $("bigtext").textContent = caption(photos.find((x) => x.id === p.id));
+      $("viewer").showModal();
+    });
+    return b;
+  });
+  list.forEach((p, i) => {
+    boxes[i].classList.toggle("new", !p.seen);
+    boxes[i].setAttribute("aria-label", "Fotoğraf: " + caption(p));
+    load("photo", p.id, boxes[i], (url) => {
+      boxes[i].firstChild.src = url;
+      boxes[i].firstChild.hidden = boxes[i].disabled = false;
+    });
+  });
+  const now = list.find((p) => p.id === open);
+  if (now) $("bigtext").textContent = caption(now);
+  else if ($("viewer").open) $("viewer").close();
+}
+$("viewer").addEventListener("close", () => { open = 0; $("big").removeAttribute("src"); });
+$("viewer").addEventListener("click", (e) => { if (e.target === $("viewer")) $("viewer").close(); });
+$("closeviewer").addEventListener("click", () => $("viewer").close());
 
 // -- notifications: the toy's hearts on your photo (Web Push; the Mac sends, sw.js shows)
 let pushKey = null;
@@ -122,6 +225,7 @@ let rec = null, stopT = 0;
 $("rec").textContent = "Kaydetmek için dokun";
 $("rec").addEventListener("click", async () => {
   if (rec) return rec.stop();
+  stopVoice();
   let stream;
   try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
   catch (e) { return flash("Mikrofon izni gerekiyor."); }
@@ -199,7 +303,6 @@ $("sendphoto").addEventListener("click", async () => {
 });
 
 // -- settings: the parent page's Oyuncak and Rutinler (its Günlük and phones stay at home)
-const el = (tag, props) => Object.assign(document.createElement(tag), props);
 const FIELDS = ["lang", "zone", "volume", "brightness", "play_min", "break_min", "kid_bday", "wake_weekday", "wake_weekend", "bedtime"];
 const CHECKS = ["calm", "shake", "routines", "holiday"];
 function drawWeek(w) {

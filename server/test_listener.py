@@ -745,14 +745,31 @@ class VoiceMessages(unittest.TestCase):
         self.assertEqual(s["voice"]["toy_played"], mid)           # a new id never starts out as heard
         self.store.save(s)
         self.assertEqual(self.bot.status(s, {"message": 0, "message_played": mid}), {"message": mid})   # a restart: again
-        s["toy"]["plugged"] = False                               # a newer one replaces it; on battery: said so
+        s["toy"]["plugged"] = False                               # a newer one goes before it; on battery: said so
         self.store.save(s)
         self.bot.handle(self.msg(self.PARENT, voice={"file_id": "g"}, mid=42))
         s2 = self.state()
         self.assertNotEqual(s2["voice"]["msg"]["id"], mid)
         self.assertEqual(self.sent[-1], (self.PARENT, VB.T_GOT + VB.T_BATTERY, 42))
+        self.assertIsNotNone(self.bot.message(s2, mid))
+        self.bot.keep(b"3", None, None, "Anne" * 5 + "abcğ")      # the name: whole characters, 24 bytes at most
+        new = self.bot.keep(b"4", None, None, "Anne")
+        s4 = self.state()                                         # the last three stay, the first one is gone
         self.assertFalse((Path(self.tmp.name) / "messages" / f"{mid}.bin").exists())
-        self.assertIsNone(self.bot.message(s2, mid))
+        self.assertIsNone(self.bot.message(s4, mid))
+        ids = [m["id"] for m in VB.kept(s4["voice"], "msg")]
+        self.assertEqual((len(ids), ids[0]), (3, new))
+        offer = self.bot.status(s4, {"messages": []})["messages"]   # a toy that keeps a list: oldest first, with names
+        self.assertEqual([m["id"] for m in offer], ids[::-1])
+        self.assertEqual([m["by"] for m in offer], ["", "Anne" * 5 + "abc", "Anne"])
+        n = len(self.sent)
+        got = [{"id": ids[0], "played": False}, {"id": ids[2], "played": True}]
+        self.assertEqual([m["id"] for m in self.bot.status(s4, {"messages": got})["messages"]], [ids[1]])
+        self.assertEqual(self.sent[n:], [(self.PARENT, VB.T_HEARD, 42)])   # an older one heard: its sender is told
+        self.assertEqual([m["played"] for m in self.bot.status(s4, {"messages": []})["messages"]], [True, False, False])
+        self.assertEqual(len(self.sent), n + 1)
+        self.assertEqual(self.bot.status(s4, {"messages": [{"id": i} for i in ids]}), {})
+        self.bot.status(s4, {"messages": ["x", {"id": "y"}, None]})   # a wrong shape: nothing happens
 
     def test_a_dropped_download_is_tried_once_more(self):
         self.pair(self.PARENT)
@@ -1182,10 +1199,16 @@ class FamilyPage(unittest.TestCase):
         news = []
         for n in (3, 3, 5, 2):                     # 3 taps, nothing new, 2 more, then a restart and 2 more
             state = self.store.load()
-            news.append(F.photo_hearts(state, {"photo": pid, "photo_hearts": n}))
+            news += F.photo_hearts(state, {"photo": pid, "photo_hearts": n}) or [None]
             self.store.save(state)
         self.assertEqual([x and x[1:] for x in news], [(3, pid), None, (5, pid), (7, pid)])
-        self.assertIsNone(F.photo_hearts(self.store.load(), {"photo": pid + 1, "photo_hearts": 9}))   # an old photo's
+        self.assertEqual(F.photo_hearts(self.store.load(), {"photo": pid + 1, "photo_hearts": 9}), [])   # an unknown photo's
+        state = self.store.load()                  # a toy with a gallery: each photo its own count
+        F.push_kept(state["voice"], "photo", {"id": pid + 1, "by": state["voice"]["photo"]["by"]}, F.KEEP_PHOTOS)
+        got = F.photo_hearts(state, {"photos": [{"id": pid + 1, "hearts": 4}, {"id": pid, "hearts": 3}]})
+        self.assertEqual([x[1:] for x in got], [(4, pid + 1), (8, pid)])
+        self.assertEqual(F.photo_hearts(state, {"photos": [{"id": pid + 1, "hearts": 4}]}), [])   # not reported: unknown, not 0
+        self.assertEqual(F.photo_hearts(state, {"photos": [{"id": pid, "hearts": 3}]}), [])
         self.mac.RequestHandlerClass.fam.notify_hearts(news[-1], background=False)
         req = sent[-1]
         self.assertEqual((req.full_url, req.get_header("Content-encoding"), req.get_header("Ttl")),
@@ -1241,6 +1264,36 @@ class FamilyPage(unittest.TestCase):
         st, _, body = self.req("POST", "/api/heart", {"n": 1}, cookie=ck)
         self.assertEqual((st, json.loads(body)["error"]), (503, "mac"))
 
+    def test_the_kept_voices_and_photos_on_the_page(self):
+        mum, dad = self.paired("Anne"), self.paired("Baba")
+        clip = V.ffmpeg(["-f", "lavfi", "-i", "sine=f=440:r=16000", "-t", "0.3", "-ac", "1", *V.OPUS, "pipe:1"], b"")
+        F.voicebot.to_pack = lambda data, fmt: V.pack([clip], 1)
+        mid = json.loads(self.req("POST", "/api/voice", b"WEBM", ctype="audio/webm", cookie=mum)[2])["id"]
+        fam = self.mac.RequestHandlerClass.fam
+        h = {d["label"]: d["h"] for d in self.store.load()["family"]["devices"]}
+        pid = fam.keep_photo(b"\x1f\x00" * (F.PHOTO_BYTES // 2), h["Anne"])   # all blue
+        raw = self.req("GET", "/api/state", cookie=dad)[2]
+        s = json.loads(raw)
+        self.assertEqual([(m["id"], m["by"], m["heard"]) for m in s["messages"]], [(mid, "Anne", False)])
+        self.assertEqual([(p["id"], p["by"], p["seen"], p["hearts"]) for p in s["photos"]], [(pid, "Anne", False, 0)])
+        self.assertNotIn(h["Anne"].encode(), raw)
+        for op, i, magic in (("voice", mid, (b"ID3", b"\xff")), ("photo", pid, b"\xff\xd8\xff")):
+            st, _, body = self.req("GET", f"/api/{op}?id={i}", cookie=dad)
+            self.assertEqual((st, body.startswith(magic)), (200, True), op)
+            self.assertEqual(self.req("GET", f"/api/{op}?id={i}")[0], 401)
+            self.assertEqual(self.req("GET", f"/api/{op}?id={i}", cookie=FF.COOKIE + "=nope")[0], 401)
+            self.assertEqual(self.req("GET", f"/api/{op}?id={i % 0x7FFF + 1}", cookie=dad)[0], 404)
+            for bad in ("", "?id=", "?id=x", "?id=../1", f"?id={i}&id=2", "?id=123456"):
+                self.assertEqual(self.req("GET", f"/api/{op}{bad}", cookie=dad)[0], 400, bad)
+        rgb = V.ffmpeg(["-f", "mjpeg", "-i", "pipe:0", "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"], body)
+        self.assertEqual(len(rgb), F.PHOTO_W * F.PHOTO_H * 3)
+        self.assertTrue(rgb[0] < 40 and rgb[1] < 40 and rgb[2] > 215)      # blue stays blue
+        broken = fam.keep_photo(b"short")
+        self.assertEqual(self.req("GET", f"/api/photo?id={broken}", cookie=dad)[0], 422)
+        F.forget(self.store, h["Anne"])                                      # its photos stay, without a name
+        self.assertEqual(json.loads(self.req("GET", "/api/state", cookie=dad)[2])["photos"][1]["by"], "")
+        self.assertEqual(self.req("GET", f"/api/photo?id={pid}", cookie=mum)[0], 401)
+
     def test_photo_to_the_toy(self):
         import subprocess
         def jpeg(size):
@@ -1263,9 +1316,17 @@ class FamilyPage(unittest.TestCase):
         self.assertTrue(state["voice"]["photo"]["seen"])
         self.store.save(state)
         self.assertEqual(json.loads(self.req("GET", "/api/state", cookie=ck)[2])["photo"], "görüldü")
-        st, _, body = self.req("POST", "/api/photo", jpeg("368x448"), ctype="image/jpeg", cookie=ck)   # the old file goes
-        files = sorted(p.name for p in (Path(self.tmp.name) / "messages").glob("photo-*"))
-        self.assertEqual(files, [f"photo-{json.loads(body)['id']}.rgb"])
+        st, _, body = self.req("POST", "/api/photo", jpeg("368x448"), ctype="image/jpeg", cookie=ck)
+        new = json.loads(body)["id"]
+        state = self.store.load()
+        self.assertEqual(F.photo_status(state, {"photos": []}), {"photos": [{"id": pid, "seen": True}, {"id": new, "seen": False}]})
+        self.assertEqual(F.photo_status(state, {"photos": [{"id": pid, "seen": True}, {"id": new, "seen": True}]}), {})
+        self.assertTrue(state["voice"]["photo"]["seen"])
+        fam = self.mac.RequestHandlerClass.fam
+        ids = [fam.keep_photo(b"%d" % i) for i in range(F.KEEP_PHOTOS)]   # nine more: the first two fall off
+        files = {p.name for p in (Path(self.tmp.name) / "messages").glob("photo-*")}
+        self.assertEqual(files, {f"photo-{i}.rgb" for i in ids})
+        self.assertEqual([p["id"] for p in F.photo_status(self.store.load(), {"photos": []})["photos"]], ids)
 
 if __name__ == "__main__":
     unittest.main()

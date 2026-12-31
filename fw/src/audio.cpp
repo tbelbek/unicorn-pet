@@ -46,8 +46,7 @@ static es8311_handle_t codec;
 static int level = -1;
 static OpusDecoder* dec;
 static SemaphoreHandle_t msg_mx;           // the voice message: held while it plays and while a new one is copied in
-static uint8_t* msg_pack;                  // PSRAM, AUDIO_MESSAGE_MAX
-static uint32_t msg_len;
+static struct { int id; uint8_t* pack; uint32_t len; } msgs[up::VOICES];   // newest first, PSRAM
 
 // The speaker amp needs a moment after PA_EN before it passes sound: without this lead-in of silence her
 // first syllable was lost (heard on the board). Paid once: the amp then stays on AMP_HOLD_MS after the last
@@ -227,7 +226,7 @@ static void audio_task(void*) {
         }
         if (c.sfx == up::SFX_MESSAGE) {    // the parents' voice message: that clip or nothing
             if (msg_mx && xSemaphoreTake(msg_mx, 0) == pdTRUE) {
-                if (msg_len) say(msg_pack, msg_len, 0, 0);
+                for (auto& m : msgs) if (m.pack && m.id == c.clip) { say(m.pack, m.len, 0, 0); break; }
                 xSemaphoreGive(msg_mx);
             }
             continue;
@@ -348,7 +347,6 @@ bool audio_begin() {
     if (err != OPUS_OK) { dec = nullptr; Serial.println("opus decoder: no memory"); }
     rec = (uint8_t*)ps_malloc(44 + REC_SAMPLES * 2);
     cues = xQueueCreate(1, sizeof(Cue));
-    msg_pack = (uint8_t*)ps_malloc(AUDIO_MESSAGE_MAX);
     msg_mx = xSemaphoreCreateMutex();
     // 16 KB: libopus keeps its big buffers on a heap scratch (NONTHREADSAFE_PSEUDOSTACK), not this stack
     xTaskCreatePinnedToCore(audio_task, "audio", 16384, NULL, 2, NULL, 0);
@@ -370,12 +368,19 @@ void audio_mic(bool on) {
 
 void audio_mic_gain(int g) { if (codec) es8311_microphone_gain_set(codec, (es8311_mic_gain_t)g); }   // bench
 
-bool audio_message(const uint8_t* pack, uint32_t len) {
-    if (!msg_pack || !msg_mx || len > AUDIO_MESSAGE_MAX || xSemaphoreTake(msg_mx, 0) != pdTRUE) return false;
-    memcpy(msg_pack, pack, len);
-    msg_len = len;
+bool audio_message(int id, const uint8_t* pack, uint32_t len) {
+    if (!msg_mx || len > AUDIO_MESSAGE_MAX || xSemaphoreTake(msg_mx, 0) != pdTRUE) return false;
+    bool ok = false;
+    for (auto& m : msgs) ok |= m.pack && m.id == id;
+    if (uint8_t* p = ok ? nullptr : (uint8_t*)ps_malloc(len)) {
+        memcpy(p, pack, len);
+        free(msgs[up::VOICES - 1].pack);
+        for (int i = up::VOICES - 1; i > 0; i--) msgs[i] = msgs[i - 1];
+        msgs[0] = {id, p, len};
+        ok = true;
+    }
     xSemaphoreGive(msg_mx);
-    return true;
+    return ok;
 }
 
 void audio_level(int l) {                  // parent setting: 0 normal, 1 low, 2 off

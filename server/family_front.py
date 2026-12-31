@@ -1,6 +1,6 @@
 """The family page's front: the only part of Unicorn Pet that faces the internet, on the home server (not the Mac).
 
-Voice messages, hearts and a photo for the toy from any phone. cloudflared on the same machine carries
+Voice messages, hearts and photos for the toy from any phone, and the last ones it keeps. cloudflared on the same machine carries
 https://<host> to 127.0.0.1:<port> here; this front serves the page and passes each action to the Mac's listener
 (/family/*, server/family.py) over the home network with a shared key. Python's standard library only.
 
@@ -18,6 +18,7 @@ pairing; nothing is logged but the phone's name.
 import hashlib
 import json
 import os
+import re
 import sys
 import threading
 import time
@@ -69,14 +70,15 @@ class Front:
             return True
 
     def ask(self, method, op, token=None, body=None, headers=None, timeout=15):
-        """The Mac's /family/<op> -> (status, JSON); (503, ...) when it cannot be reached (asleep, away)."""
+        """The Mac's /family/<op> -> (status, JSON; the bytes of a voice or a photo); (503, ...) when it cannot be
+        reached (asleep, away)."""
         h = {"X-Family-Key": self.key, **(headers or {})}
         if token:
             h["X-Family-Device"] = token
         req = urllib.request.Request(f"{self.mac}/family/{op}", data=body, method=method, headers=h)
         try:
             with urllib.request.urlopen(req, timeout=timeout) as r:
-                return r.status, json.load(r)
+                return r.status, r.read() if method == "GET" and op.startswith(("voice?", "photo?")) else json.load(r)
         except urllib.error.HTTPError as e:
             with e:
                 try:
@@ -169,6 +171,16 @@ class Handler(BaseHTTPRequestHandler):
             if not t:
                 return self.send(401, {"error": "pair"})
             return self.relay(*self.front.ask("GET", path[5:], t))
+        if path in ("/api/voice", "/api/photo"):
+            m, t = re.fullmatch(r"id=([0-9]{1,5})", urlsplit(self.path).query), self.token()
+            if not t:
+                return self.send(401, {"error": "pair"})
+            if not m:
+                return self.send(400, {"error": "id"})
+            code, got = self.front.ask("GET", f"{path[5:]}?id={m[1]}", t, timeout=60)
+            if code != 200:
+                return self.relay(code, got)
+            return self.send(200, body=got, ctype="audio/mpeg" if path == "/api/voice" else "image/jpeg")
         self.send(404, {"error": "not found"})
 
     def do_POST(self):

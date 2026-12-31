@@ -85,16 +85,19 @@ the listener with `getUpdates` (server/voicebot.py; private chats only, the upda
   pairs. At most 20 wrong codes an hour from anyone, then no code is checked. The parent PIN never goes to Telegram.
 - **A message**: a voice note of at most 1 MB is fetched, cut at 30 s (the sender's `duration` is not trusted),
   loudness evened out, and encoded as a one-clip UPO1 pack (tools/voice.py's Opus settings, ≤ 96 KB). It gets a
-  random id 1..32767, different from the last one and from what the toy reported; a newer message replaces it.
+  random id 1..32767, different from the ones kept and from what the toy reported. The last 3 are kept.
 
 | Method | Path | Request | Response |
 |---|---|---|---|
-| POST | `/v1/status` | adds `"message": <id of the message whose audio the toy holds, 0 none>`, `"message_played": <id>` once the child played it | adds `"message": <id>` while the listener's message differs from the toy's |
-| GET | `/v1/message?id=<id>` | `X-Token` | the pack (binary), 404 once a newer message replaced it |
+| POST | `/v1/status` | adds `"messages": [{"id", "played"}]`, the ones whose audio the toy holds | adds `"messages": [{"id", "by": <sender's name>, "played"}]`, the kept ones missing there, oldest first |
+| GET | `/v1/message?id=<id>` | `X-Token` | the pack (binary), 404 once newer ones pushed it out |
 
-The toy keeps the audio in RAM only (Save::msg_id keeps the id, bit 15 = played): after a restart it reports 0 and
-fetches the same message again, which neither knocks nor un-plays it. It shows an envelope on the home screen (not
-asleep, not at a party); a tap plays it, as often as she likes. The first `message_played` for a message makes the
+The toy keeps the audio in RAM only: after a restart it reports none and fetches them again; the ones played (the
+listener's `played`, or the last one she heard, in Save::msg_id) do not knock. It shows an envelope on the home screen
+(not asleep, not at a party); a tap opens the list of them with the senders' names, a tap on a row plays it, as often as
+she likes. The name is the phone's on the family page, or the sender's first name on Telegram (24 bytes at most). Older
+firmware sends `"message": <id>` and `"message_played": <id>` instead and is offered `"message": <newest id>` only.
+The first `played` for a message makes the
 bot answer "Dinlendi ✓" under the parent's voice note (once). On battery the toy also joins now and then for one
 sync (core Game::check_poll): once each time the screen lights, never in the dark or at bedtime; a try that cannot
 sync (away from home) skips the lightings of the next 5 min, then 10, then 20. The bot tells the sender when the toy last reported
@@ -115,11 +118,12 @@ tap opens it and that many hearts (60 at most) rise over the screen.
 ### The parents' photo (added)
 | Method | Path | Request | Response |
 |---|---|---|---|
-| POST | `/v1/status` | adds `"photo": <id the toy holds, 0 none>`, `"photo_seen": <id>` once opened | adds `"photo": <id>` while the listener's photo differs |
-| GET | `/v1/photo?id=<id>` | `X-Token` | 368×448 RGB565 little-endian, 329,728 bytes (binary); 404 once replaced |
+| POST | `/v1/status` | adds `"photos": [{"id", "seen", "hearts"}]`, the ones the toy holds | adds `"photos": [{"id", "seen"}]`, the kept ones (the last 9) missing there, oldest first |
+| GET | `/v1/photo?id=<id>` | `X-Token` | 368×448 RGB565 little-endian, 329,728 bytes (binary); 404 once pushed out |
 
-The toy keeps it in PSRAM only (two buffers: the one on show is never written) and shows a picture frame on the
-home screen; a tap fills the screen with it until a tap, a button or 30 s.
+The toy keeps them in PSRAM only (a buffer each, 3 MB for nine) and shows a picture frame on the home screen; a tap
+opens the gallery, 3x3 small ones, and a tap there fills the screen with that photo until the house, a button or 30 s.
+Older firmware sends `"photo"`, `"photo_seen"`, `"photo_hearts"` for one photo and is offered `"photo": <newest id>`.
 
 ### The parents' own routines (added)
 
@@ -133,7 +137,7 @@ not be made is left out of the file and shown "ses bekliyor"; it is tried again 
 New wording is a new routine on the toy (`sver` changes: today's ask and answer start afresh); a new time is not.
 
 The toy reports `"custom": <version it holds>` in `/v1/status` (0 = none; the key's presence says it takes one).
-The reply carries `"routines": <version>` when the Mac has a newer one, and the toy fetches
+The reply carries `"routines": <version>` and `"routines_size": <bytes>` when the Mac has a newer one, and the toy fetches
 `GET /v1/routines?ver=N` (`application/x-unicorn-custom`, 404 if not that version), checks it
 (`core custom_pack`: every clip of every slot it uses), keeps it in LittleFS (`/custom.bin`, temporary file, read
 back, renamed) and applies its table. Format: `"UCR1"`, u16 ver, u16 8, 8 × (u8 when, u8 days, u16 at, u16 sver,
@@ -144,7 +148,7 @@ star. Answers come to `/v1/answer` with `X-Question: C1`..`C8` (yesno only) and 
 
 While the parents' photo is open on the toy, each tap on it is a heart (`Game::photo_hearts`, RAM, per photo;
 the tap that opened it does not count; buttons close it, 30 s after the last tap it closes by itself). The
-toy reports `"photo_hearts": n` with `"photo"` in `/v1/status`, settled like the love presses (20 s after the
+toy reports them as `"hearts"` of each of its `"photos"` in `/v1/status`, settled like the love presses (20 s after the
 last tap, one status). The Mac keeps the photo's running total (a count that went down is a restart: all new)
 and sends **the photo's sender** a Web Push: "Fotoğrafınıza N kalp geldi ❤️", one notification per photo
 (`tag`/`Topic` photo-<id>: a later burst replaces it). `/api/state` shows `photo_hearts`.
@@ -191,7 +195,8 @@ outside them a request with the cookie still passes (the front checks it), pairi
 | Method | Path (front) | Request | Response |
 |---|---|---|---|
 | GET | `/`, `/app.js`, `/app.css`, `/icon.svg` | — | the page |
-| GET | `/api/state` | cookie | `label`, `message` (bekliyor/dinlendi), `hearts`, `hearts_opened`, `photo`, `toy` |
+| GET | `/api/state` | cookie | `label`, `message` (bekliyor/dinlendi), `hearts`, `hearts_opened`, `photo`, `toy`; `messages: [{id, by, at, heard}]` and `photos: [{id, by, at, seen, hearts}]`, newest first, what the toy keeps |
+| GET | `/api/voice?id=`, `/api/photo?id=` | cookie | one of `messages` / `photos` as MP3 / JPEG, whoever sent it; 404 once it fell off. Made on the Mac when asked for, kept nowhere else |
 | POST | `/api/pair` | `{"code", "label"}` | `{"ok"}` and the cookie; 401 wrong or spent code |
 | POST | `/api/heart` | `{"n": 1..50}` | `{"ok", "hearts": <waiting>}` |
 | POST | `/api/voice` | the page's own recording (audio/webm, audio/mp4, audio/ogg; ≤ 2 MB) | `{"ok", "id"}`; 422 unreadable |
